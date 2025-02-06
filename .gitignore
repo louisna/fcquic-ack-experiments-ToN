@@ -1,0 +1,10 @@
+__pycache__
+
+**/*.pdf
+res-*/
+test*/
+**/*.csv
+**/*.png
+dummy-mc/target/
+dummy-mc/*.lock
+**/*.log

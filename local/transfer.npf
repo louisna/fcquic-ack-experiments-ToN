@@ -1,0 +1,312 @@
+%config
+timeout=600
+result_append={UC-DOWN,UC-UP,MC}
+
+%variables
+NB_CLIENTS=1
+MULTICAST=1
+TIMER=0
+CWND=50000000
+TCPDUMP=1
+TCPDUMP_GRANULARITY=0.1
+BYTES=100000000
+FLOWCONTROL=1000000
+AGGR_DELAY=5
+SHAPING=0
+BANDWIDTH=20
+TCP_CONCURRENT=0
+SENDMMSG=0
+PROXY=0
+
+// ******** INIT ******** //
+%init@receiver
+cd /home/louisna/multicast-quic/apps
+~/.cargo/bin/cargo build --release --features qlog --bin fc-recv
+~/.cargo/bin/cargo build --release --features qlog --bin fc-source-tokio
+cd /home/louisna/fc-file-transfer/dummy-mc
+~/.cargo/bin/cargo build --release
+
+
+// ******** RECEIVER ******** //
+%script@receiver delay=1 waitfor=NS_READY autokill=false
+RES_DIR=res-${MULTICAST}-${NB_CLIENTS}-${TIMER}
+cd /home/louisna/fc-file-transfer/${RES_DIR}
+for i in $(seq $NB_CLIENTS) ; do
+    IPADDR=10.7.\$((1 + $i)).2
+    OUTFILE=out_${i}.data
+
+    RUST_LOG=info ip netns exec npfns$i /home/louisna/multicast-quic/target/release/fc-recv https://10.10.1.1:5678/${OUTFILE} -l $IPADDR -o client_${i}.csv $(( "--flexicast" if $MULTICAST else "" )) --flow-control $FLOWCONTROL $(( "--proxy" if $PROXY else "" )) &> client_${i}.log &
+
+    sleep 0.01
+done
+echo "Waiting for receivers to finish..."
+wait
+echo "Receivers finished!"
+echo "EVENT APP_FINISHED"
+
+
+// ******** SOURCE ******** //
+%script@source waitfor=NS_READY autokill=false
+# Create directory for results.
+cd /home/louisna/fc-file-transfer/${RES_DIR}
+RES_DIR=res-${MULTICAST}-${NB_CLIENTS}-${TIMER}
+mkdir ${RES_DIR}
+
+# Start flexicast source.
+cd /home/louisna/fc-file-transfer/${RES_DIR}
+echo "EVENT SERVER_START"
+QLOGDIR="." RUST_LOG=info ip netns exec npfnss /home/louisna/multicast-quic/target/release/fc-source-tokio --src 10.10.1.1:5678 --fc-timer $TIMER --cert-path /home/louisna/multicast-quic/apps/src/bin/ -r test_server_output.txt -k server_key.txt --mc-addr $(( "10.0.0.2:4434" if $PROXY else "239.239.239.35:4434" )) $(( "--flexicast" if $MULTICAST else "" )) --wait $NB_CLIENTS --unicast --fc-cwnd $CWND --transfer-kind bytes:${BYTES} --initial-fc-flow $FLOWCONTROL $(( "--sendmmsg 1" if $SENDMMSG else "" )) &> server.log &
+## Wait a bit before to let receivers join the flow.
+sleep 10
+
+
+// ******** PROXY ******** //
+%script@proxy waitfor=NS_READY autokill=false
+if [ $PROXY -ne 0 ] ; then
+    echo "START PROXY"
+
+    ip netns exec npfnsmc /home/louisna/fc-file-transfer/dummy-mc/target/release/dummy-mc 10.0.0.2:4434 10.0.0.2 $NB_CLIENTS
+
+    echo "STOPPED PROXY"
+fi
+
+
+// ********* KILLER ********* //
+%script@killer waitfor=APP_FINISHED autokill=false
+echo "Server ended!"
+sleep 5
+echo "Enough now, killing eveyrbody"
+pkill fc-
+pkill tcpdump
+pkill iperf3
+pkill dummy-mc
+sleep 5
+
+// ********* TCP ********* //
+%script@tcp waitfor=SERVER_START autokill=false sudo=true
+# If TCP concurrent is enabled, start a TCP iperf on the node between the global node and
+# the multicast node for the required period.
+# Also add a tc between these two nodes to ensure that we will create a bottleneck link.
+if [ $TCP_CONCURRENT -ne 0 ] ; then
+    # Sleep a bit before starting the iperf so that we see the impact.
+    sleep 10
+
+    ip netns exec npfnsmc iperf3 -s &> /dev/null &
+    sleep 1
+    echo "Starting an Iperf3 between the global router and the multicast router!"
+    ip netns exec npfnsr iperf3 -c 10.0.0.2 -t $TCP_CONCURRENT &> /dev/null
+    echo "Killing iperf3"
+    pkill iperf3
+fi
+
+// ******** TCPDUMP ******** //
+%script@tcpdump sudo=true waitfor=SERVER_START autokill=false
+RES_DIR=res-${MULTICAST}-${NB_CLIENTS}-${TIMER}
+cd /home/louisna/fc-file-transfer/${RES_DIR}
+if [ $TCPDUMP -ne 0 ] ; then
+    echo "Start tcpdump for unicast link"
+    ip netns exec npfnsuc tcpdump -w mobility-uc.pcap -i ns-veth-uc -s 60 host 10.10.1.1 &
+
+    echo "Start tcpdump for multicast link"
+    ip netns exec npfnsmc tcpdump -w mobility-mc.pcap -i ns-veth-mc -s 60 host 10.10.1.1 &
+    wait
+
+    tshark -r mobility-uc.pcap -2 -R "ip.src==10.10.1.1" -q -z io,stat,$TCPDUMP_GRANULARITY > uc-down.txt
+    tshark -r mobility-uc.pcap -2 -R "ip.dst==10.10.1.1" -q -z io,stat,$TCPDUMP_GRANULARITY > uc-up.txt
+    tshark -r mobility-mc.pcap -2 -R "ip.src==10.10.1.1" -q -z io,stat,$TCPDUMP_GRANULARITY > mc.txt
+    wait
+
+    /home/louisna/flexicast-experiments/venv/bin/python3 /home/louisna/fc-file-transfer/read_tshark.py .
+
+    # Read the QLOG for the congestion window.
+    # First cut the last line to be sure that it will not panic.
+    sed -i '$ d' server-fc-flow-0.sqlog
+    /home/louisna/flexicast-experiments/venv/bin/python3 /home/louisna/fc-file-transfer/read_qlog.py server-fc-flow-0.sqlog
+fi
+
+
+// ******** NETNS ******** //
+%script@client sudo=true autokill=false
+sudo pkill fc-
+sudo pkill tcpdump
+sudo pkill dummy-mc
+sudo sysctl -w net.core.rmem_max=26214400
+sudo sysctl -w net.core.rmem_default=26214400
+
+
+echo "Initializing client namespaces..."
+function waitfor() {
+    while ! ip link show $1 &> /dev/null ; do
+        sleep 0.1
+    done
+}
+
+function waitwhile() {
+    while ip link show $1 &> /dev/null ; do
+        sleep 0.1
+    done
+}
+
+# Source, unicast and multicast router ns.
+
+## Clean stuff.
+ip link del ns-veth-mc &> /dev/null
+ip link del ns-veth-s0 &> /dev/null
+ip netns del npfnsmc
+
+ip link del ns-veth-uc &> /dev/null
+ip link del ns-veth-s1 &> /dev/null
+ip netns del npfnsuc
+
+### Clean link between source and first router.
+ip link del ns-veth-p0 &> /dev/null
+ip link del ns-veth-p1 &> /dev/null
+ip netns del npfnsr
+ip netns del npfnss
+
+## Add netns and links.
+ip netns add npfnss
+ip netns add npfnsr
+ip netns add npfnsmc
+ip netns add npfnsuc
+
+ip link add ns-veth-s0 type veth peer name ns-veth-mc
+ip link set ns-veth-s0 netns npfnsr up
+ip link set ns-veth-mc netns npfnsmc up
+
+ip link add ns-veth-s1 type veth peer name ns-veth-uc
+ip link set ns-veth-s1 netns npfnsr up
+ip link set ns-veth-uc netns npfnsuc up
+
+ip link add ns-veth-p0 type veth peer name ns-veth-p1
+ip link set ns-veth-p0 netns npfnss up
+ip link set ns-veth-p1 netns npfnsr up
+
+## Add IP addresses.
+ip netns exec npfnsr ip addr add 10.0.0.1/24 dev ns-veth-s0
+ip netns exec npfnsmc ip addr add 10.0.0.2/24 dev ns-veth-mc
+
+ip netns exec npfnsr ip addr add 10.1.0.1/24 dev ns-veth-s1
+ip netns exec npfnsuc ip addr add 10.1.0.2/24 dev ns-veth-uc
+
+ip netns exec npfnss ip addr add 10.10.1.1/24 dev ns-veth-p0
+ip netns exec npfnsr ip addr add 10.10.1.2/24 dev ns-veth-p1
+
+## Add default route for multicast from the source.
+ip netns exec npfnss ip route add 239.239.239.35 via 10.10.1.2 dev ns-veth-p0
+
+## And add default route.
+ip netns exec npfnss ip route add 10.5.0.0/16 via 10.10.1.2
+ip netns exec npfnss ip route add 10.1.0.0/24 via 10.10.1.2
+ip netns exec npfnsr ip route add 10.5.0.0/16 via 10.1.0.2
+
+## Add route for the unicast router towards the source.
+ip netns exec npfnsuc ip route add 10.10.1.1 via 10.1.0.1 dev ns-veth-uc
+
+## Add loopback address for the flexicast source RTP.
+ip netns exec npfnss ip link set dev lo up
+ip netns exec npfnss ip addr add 10.10.0.1/32 dev lo
+
+# Allo IPv4 forwarding.
+ip netns exec npfnsuc sysctl net.ipv4.ip_forward=1
+ip netns exec npfnsr sysctl net.ipv4.ip_forward=1
+
+# Per-client netns.
+for P in $(seq $NB_CLIENTS) ; do
+    (
+    ns=npfns$P
+    echo "Creating ns $ns"
+
+    ## Delete links.
+    ip link del $ns-veths &> /dev/null
+    ip link del $ns-vethmc &> /dev/null
+    sleep 0.1
+    echo "Waiting for veth to disappear"
+    waitwhile $ns-veths
+    waitwhile $ns-vethmc
+    ip netns del $ns &> /dev/null
+    sleep 0.1
+
+    ## Add netns.
+    ip netns add $ns
+    sleep 0.1
+
+    echo "Creating peer NS"
+
+    ### Link with the source.
+    ip link add $ns-veths type veth peer name npfnss-veth-$P
+    sleep 0.1
+    echo "Waiting for veth with source to appear"
+    waitfor $ns-veths
+    waitfor npfnss-veth-$P
+
+    ip link set $ns-veths netns $ns up
+    ip link set npfnss-veth-$P netns npfnsuc up
+    ip netns exec npfnsuc ip addr add 10.5.\$((1 + $P)).1/24 dev npfnss-veth-$P
+    ip netns exec $ns ip addr add 10.5.\$((1 + $P)).2/24 dev $ns-veths
+    ip netns exec npfnsuc tc qdisc add dev npfnss-veth-$P root netem rate ${BANDWIDTH}mbit
+    ip netns exec $ns tc qdisc add dev $ns-veths root netem rate ${BANDWIDTH}mbit
+
+    ### Link with multicast router.
+    ip link add $ns-vethmc type veth peer name npfnsmc-veth-$P
+    sleep 0.1
+    echo "Waiting for veth with multicast router to appear"
+    waitfor $ns-vethmc
+    waitfor npfnsmc-veth-$P
+
+    ip link set $ns-vethmc netns $ns up
+    ip link set npfnsmc-veth-$P netns npfnsmc up
+    ip netns exec npfnsmc ip addr add 10.7.\$((1 + $P)).1/24 dev npfnsmc-veth-$P
+    ip netns exec $ns ip addr add 10.7.\$((1 + $P)).2/24 dev $ns-vethmc
+    ip netns exec npfnsmc tc qdisc add dev npfnsmc-veth-$P root rate ${BANDWIDTH}mbit
+    ip netns exec $ns tc qdisc add dev $ns-vethmc root netem rate ${BANDWIDTH}mbit
+
+    ### Route for multicast.
+    ip netns exec $ns ip route add 239.239.239.35 dev $ns-vethmc
+    sudo ip netns exec $ns ip route add 10.10.1.1 via 10.5.\$((1 + $P)).1
+
+    ### Add a loopback address for the network namespace.
+    ip netns exec $ns ip link set dev lo up
+    ip netns exec $ns ip addr add 127.0.0.1 dev lo
+
+    ) &
+done
+wait
+
+# Build multicast static routing tables.
+
+## Build string with all output interfaces.
+OUT_MC_IF=""
+for P in $(seq $NB_CLIENTS) ; do
+    OUT_MC_IF+="npfnsmc-veth-$P "
+done
+
+## Create multicast routing table and add output interfaces.
+ip netns exec npfnsmc smcrouted -l debug -I smctable
+ip netns exec npfnsmc smcroutectl -I smctable add ns-veth-mc 239.239.239.35 $OUT_MC_IF
+
+## Do the same for the first router.
+ip netns exec npfnsr smcrouted -l debug -I smctable
+ip netns exec npfnsr smcroutectl -I smctable add ns-veth-p1 239.239.239.35 ns-veth-s0
+
+# Shaping
+sudo ip netns exec npfnss ethtool -K ns-veth-p0 tso off
+sudo ip netns exec npfnss ethtool -K ns-veth-p0 gso off
+sudo ip netns exec npfnss tc qdisc del root dev ns-veth-p0
+if [ $SHAPING -ne 0 ] ; then
+    # sudo ip netns exec npfnss tc qdisc add dev ns-veth-p0 root netem rate 800mbit limit 5000
+    sudo ip netns exec npfnss tc qdisc add dev ns-veth-p0 root netem rate ${SHAPING}mbit limit 5000
+fi
+
+# Add bandwidth limit on the link between the first and multicast routers.
+ip netns exec npfnsr tc qdisc add dev ns-veth-s0 root netem delay 5ms rate ${BANDWIDTH}mbit
+ip netns exec npfnsmc tc qdisc add dev ns-veth-mc root netem delay 5ms rate ${BANDWIDTH}mbit
+
+# Add a route between the source and the multicast router.
+sudo ip netns exec npfnss ip route add 10.0.0.2 via 10.10.1.2
+sudo ip netns exec npfnsmc ip route add 10.10.1.1 via 10.0.0.1
+
+
+wait
+
+echo "EVENT NS_READY"
