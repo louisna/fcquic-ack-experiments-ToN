@@ -8,3 +8,4 @@ test*/
 dummy-mc/target/
 dummy-mc/*.lock
 **/*.log
+venv/
