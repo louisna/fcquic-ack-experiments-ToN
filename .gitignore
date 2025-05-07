@@ -5,7 +5,8 @@ res-*/
 test*/
 **/*.csv
 **/*.png
-dummy-mc/target/
-dummy-mc/*.lock
+deployment/utils/target/
+deployment/utils/*.lock
+**/*.xml
 **/*.log
 venv/

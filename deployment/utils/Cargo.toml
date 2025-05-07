@@ -1,0 +1,13 @@
+[package]
+name = "utils"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+clap = { version = "4.5.36", features = ["derive"] }
+roxmltree = "0.20.0"
+url = "1"
+reqwest = { version = "0.12.15", features = ["blocking"] }
+# dateparser = "0.2.1"
+chrono = "0.4.40"
+tokio = { version = "1.44.2", features = ["macros", "rt-multi-thread", "net"] }
