@@ -1,0 +1,7 @@
+[submodule "deployment/amt"]
+	path = deployment/amt
+	url = https://github.com/louisna/amt.git
+[submodule "deployment/multicast-quic"]
+	path = deployment/multicast-quic
+	url = https://forge.uclouvain.be/inl/multicast-quic/multicast-quic.git
+	branch = mp-ietf122

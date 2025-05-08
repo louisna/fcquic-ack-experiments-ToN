@@ -10,3 +10,4 @@ deployment/utils/*.lock
 **/*.xml
 **/*.log
 venv/
+shared/
