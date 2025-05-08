@@ -1,4 +1,4 @@
-use chrono;
+use chrono::{self, DateTime, Local};
 use clap::Parser;
 use reqwest;
 use std::{io::Write, time};
@@ -20,6 +20,14 @@ struct Args {
 
     /// Path to the sending unix path.
     unix_path: String,
+
+    /// Whether we force to fetch the RSS feed even if it was not modified, i.e., disable the use of the "If-Modified-Since" header.
+    #[clap(long = "force-fetch")]
+    force_fetch: bool,
+
+    /// Duration between two fetch attempts, in seconds.
+    #[clap(long = "fetch-period", default_value = "5")]
+    fetch_period: u64,
 }
 
 #[tokio::main]
@@ -31,8 +39,8 @@ async fn main() -> Result<()> {
 
     let socket = UnixDatagram::bind(UNIX_SOCK_BIND_PATH)?;
 
-    let mut last_poll = chrono::Local::now();
-    let sleep_duration = time::Duration::from_secs(5);
+    let mut last_poll: Option<DateTime<Local>> = None;
+    let sleep_duration = time::Duration::from_secs(args.fetch_period);
     let mut req_i = 0;
 
     loop {
@@ -42,42 +50,20 @@ async fn main() -> Result<()> {
         // Get the RSS feed from curl.
         let mut request =
             reqwest::Request::new(reqwest::Method::GET, args.rss_url.as_str().parse().unwrap());
-
-        let date_format = last_poll.format("%a, %d %b %Y %H:%M:%S GMT").to_string();
-        // request
-        //     .headers_mut()
-        //     .insert("If-Modified-Since", date_format.parse().unwrap());
+        
+        if !args.force_fetch && last_poll.is_some() {
+            let date_format = last_poll.unwrap().format("%a, %d %b %Y %H:%M:%S GMT").to_string();
+            request
+                .headers_mut()
+                .insert("If-Modified-Since", date_format.parse().unwrap());
+        }
 
         let client = reqwest::Client::new();
         match client.execute(request).await {
             Ok(resp) => handle_response(resp, &args.unix_path, &socket).await?,
             Err(e) => println!("Error from execute response: {:?}", e),
         };
-
-        // println!("The response is: {:?} {:?}", response.as_ref().unwrap().status(), response.as_ref().unwrap().headers());
-        // let rss_feed = response.unwrap().text().await.unwrap();
-
-        // Parse the feed into XML.
-        // let doc = roxmltree::Document::parse(&rss_feed).unwrap();
-        // // Try to get the modification date for each entry.
-        // for elem in doc.descendants() {
-        //     if elem.has_tag_name("entry") {
-        //         for child in elem.children() {
-        //             if child.has_tag_name("updated") {
-        //                 if let Some(date) = child.text() {
-        //                     if let Ok(date) = dateparser::parse(date) {
-        //                         let newer = date > last_poll;
-        //                         if newer {
-        //                             // println!("{:?}", &rss_feed[elem.range()]);
-        //                             // println!("\n\n\n");
-        //                         }
-        //                     }
-        //                 }
-        //             }
-        //         }
-        //     }
-        // }
-        last_poll = chrono::Local::now();
+        last_poll = Some(chrono::Local::now());
 
         std::thread::sleep(sleep_duration);
     }
