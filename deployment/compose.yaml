@@ -1,0 +1,16 @@
+services:
+    amt:
+        build:
+            context: amt/
+            dockerfile: gateway/docker/Dockerfile
+        ports:
+            - "2268:2268"
+        command: 130.104.229.58
+        privileged: true
+        restart: always
+    fcquic:
+        build:
+            context: multicast-quic/
+            dockerfile: Dockerfile
+        volumes:
+            - ./shared:/shared
