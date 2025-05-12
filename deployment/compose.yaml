@@ -1,16 +1,12 @@
 services:
     amt:
-        build:
-            context: amt/
-            dockerfile: gateway/docker/Dockerfile
+        image: "louisna/deployment-amt"
         ports:
             - "2268:2268"
         command: 130.104.229.58
         privileged: true
     fcquic:
-        build:
-            context: multicast-quic/
-            dockerfile: Dockerfile
+        image: "louisna/deployment-fcquic"
         volumes:
             - ./shared:/shared
         env_file: ".env"
