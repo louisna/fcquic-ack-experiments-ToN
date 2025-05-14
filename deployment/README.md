@@ -1,38 +1,28 @@
-# Deploying Flexicast QUIC for IETF mirroring.
+# Pull-based RSS feed of the Linux Lore mailing list using Flexicast QUIC
 
-This document specifies the steps to deploy a real Flexicast QUIC server for file transfer applications, running atop Automatic Multicast Tunneling (AMT).
+This document describes the procedure for getting updates on the Linux Lore mailing list using Flexicast QUIC (FCQUIC) and Automatic Multicast Tunneling (AMT).
 
-## First steps to use AMT.
+Please refer to the abstract for more details on Flexicast QUIC and Automatic Multicast Tunneling.
 
-I first need to create a tun interface:
+We provide a docker-compose file that will automatically start AMT and FCQUIC and connect to our source to get updates through multicast.
 
+The only thing to do is start the containers with the following command from this directory:
 ```
-ip tuntap add mode tun tun0
-```
-
-Add an address to it and a route towards the source.
-We add the address to the bridge?
-
-```
-ip addr add 10.55.1/24 dev tun0 brd +
-ip route add 162.250.138.201 dev tun0
+# docker compose up
 ```
 
-And finally we can start the AMT gateway and the mcrx.
+Please pay attention that the used source code of AMT requires privileged mode to create inner tuntap links.
+
+## Getting the RSS feed.
+
+The feed comes from https://lore.kernel.org/all/new.atom. We use this source as we regularly get new emails.
+
+Starting the containers will initiate a QUIC connection with our source server, and upgrate it to Flexicast if the `FLEXICAST` environment variable is set to `--flexicast`. The containers start with the `.env` file to configure all these variables automatically.
+
+Upon reception of RSS feed, the FCQUIC receiver (you) creates the `data.txt` located in `$(pwd)/shared` directory. This `data.txt` file contains the up to date RSS feed, which can be consulted using classic RSS readers such as `newsboat`.
+
+For example, the following configuration file will allow `newsboat` to read the RSS content received through Flexicast QUIC:
 
 ```
-./amtgwd -d -a 162.250.136.101 -c tun0
-./mcrx-check -g 232.162.250.141 -p 1234 -s 162.250.138.201 -c 0 -d 0 -v -i tun0
+file:///home/louisna/fc-file-transfer/deployment/shared/data.txt
 ```
-
-## Get all IETF documents.
-
-```
-rsync -avz --delete rsync.rfc-editor.org::rfcs ~/ietf
-```
-
-The total is more than 4 GB.
-
-### Synchronize the updates.
-
-I think that the best way to do this is by using a cron. Then I have a backup program that checks the changes in the document and outputs them. In the end, the goal of this process is to send to the flexicast flow the paths of the files that changed since the last rsync.
