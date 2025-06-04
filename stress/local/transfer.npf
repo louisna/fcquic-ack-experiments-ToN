@@ -17,25 +17,28 @@ BANDWIDTH=20
 TCP_CONCURRENT=0
 SENDMMSG=0
 PROXY=0
+LOSSES=0
+PATH=/home/louisna/multicast-quic
+CUR_PATH=/home/louisna/fc-file-transfer
 
 // ******** INIT ******** //
 %init@receiver
-cd /home/louisna/multicast-quic/apps
-~/.cargo/bin/cargo build --release --features qlog --bin fc-recv
-~/.cargo/bin/cargo build --release --features qlog --bin fc-source-tokio
-cd /home/louisna/fc-file-transfer/dummy-mc
-~/.cargo/bin/cargo build --release
-
+echo $PATH
+cd $PATH/apps
+~/.cargo/bin/cargo build --features qlog --bin fc-recv-file-transfer
+~/.cargo/bin/cargo build --features qlog --bin fc-flow-file-transfer
+cd $CUR_PATH/stress/dummy-mc
+~/.cargo/bin/cargo build
 
 // ******** RECEIVER ******** //
 %script@receiver delay=1 waitfor=NS_READY autokill=false
 RES_DIR=res-${MULTICAST}-${NB_CLIENTS}-${TIMER}
-cd /home/louisna/fc-file-transfer/${RES_DIR}
+cd $CUR_PATH/${RES_DIR}
 for i in $(seq $NB_CLIENTS) ; do
     IPADDR=10.7.\$((1 + $i)).2
     OUTFILE=out_${i}.data
 
-    RUST_LOG=info ip netns exec npfns$i /home/louisna/multicast-quic/target/release/fc-recv https://10.10.1.1:5678/${OUTFILE} -l $IPADDR -o client_${i}.csv $(( "--flexicast" if $MULTICAST else "" )) --flow-control $FLOWCONTROL $(( "--proxy" if $PROXY else "" )) &> client_${i}.log &
+    RUST_LOG=trace ip netns exec npfns$i $PATH/target/debug/fc-recv-file-transfer https://10.10.1.1:5678/${OUTFILE} -l $IPADDR $(( "--flexicast" if $MULTICAST else "" )) --flow-control $FLOWCONTROL $(( "--proxy" if $PROXY else "" )) &> client_${i}.log &
 
     sleep 0.01
 done
@@ -48,14 +51,15 @@ echo "EVENT APP_FINISHED"
 // ******** SOURCE ******** //
 %script@source waitfor=NS_READY autokill=false
 # Create directory for results.
-cd /home/louisna/fc-file-transfer/${RES_DIR}
+cd $CUR_PATH/${RES_DIR}
 RES_DIR=res-${MULTICAST}-${NB_CLIENTS}-${TIMER}
+rm -rf ${RES_DIR}
 mkdir ${RES_DIR}
 
 # Start flexicast source.
-cd /home/louisna/fc-file-transfer/${RES_DIR}
+cd $CUR_PATH/${RES_DIR}
 echo "EVENT SERVER_START"
-QLOGDIR="." RUST_LOG=info ip netns exec npfnss /home/louisna/multicast-quic/target/release/fc-source-tokio --src 10.10.1.1:5678 --fc-timer $TIMER --cert-path /home/louisna/multicast-quic/apps/src/bin/ -r test_server_output.txt -k server_key.txt --mc-addr $(( "10.0.0.2:4434" if $PROXY else "239.239.239.35:4434" )) $(( "--flexicast" if $MULTICAST else "" )) --wait $NB_CLIENTS --unicast --fc-cwnd $CWND --transfer-kind bytes:${BYTES} --initial-fc-flow $FLOWCONTROL $(( "--sendmmsg 1" if $SENDMMSG else "" )) &> server.log &
+QLOGDIR="." RUST_LOG=trace ip netns exec npfnss $PATH/target/debug/fc-flow-file-transfer --src 10.10.1.1:5678 --fc-timer $TIMER --cert-path $PATH/apps/src/bin/ -r test_server_output.txt -k server_key.txt --mc-addr $(( "10.0.0.2:4434" if $PROXY else "239.239.239.35:4434" )) $(( "--flexicast" if $MULTICAST else "" )) --wait $NB_CLIENTS --unicast --fc-cwnd $CWND --transfer-kind bytes:${BYTES} --initial-fc-flow $FLOWCONTROL $(( "--sendmmsg 1" if $SENDMMSG else "" )) --ctl-ack-delay 0 &> server.log &
 ## Wait a bit before to let receivers join the flow.
 sleep 10
 
@@ -65,7 +69,7 @@ sleep 10
 if [ $PROXY -ne 0 ] ; then
     echo "START PROXY"
 
-    ip netns exec npfnsmc /home/louisna/fc-file-transfer/dummy-mc/target/release/dummy-mc 10.0.0.2:4434 10.0.0.2 $NB_CLIENTS
+    ip netns exec npfnsmc $CUR_PATH/stress/dummy-mc/target/debug/dummy-mc 10.0.0.2:4434 10.0.0.2 $NB_CLIENTS
 
     echo "STOPPED PROXY"
 fi
@@ -102,7 +106,7 @@ fi
 // ******** TCPDUMP ******** //
 %script@tcpdump sudo=true waitfor=SERVER_START autokill=false
 RES_DIR=res-${MULTICAST}-${NB_CLIENTS}-${TIMER}
-cd /home/louisna/fc-file-transfer/${RES_DIR}
+cd $CUR_PATH/${RES_DIR}
 if [ $TCPDUMP -ne 0 ] ; then
     echo "Start tcpdump for unicast link"
     ip netns exec npfnsuc tcpdump -w mobility-uc.pcap -i ns-veth-uc -s 60 host 10.10.1.1 &
@@ -116,12 +120,12 @@ if [ $TCPDUMP -ne 0 ] ; then
     tshark -r mobility-mc.pcap -2 -R "ip.src==10.10.1.1" -q -z io,stat,$TCPDUMP_GRANULARITY > mc.txt
     wait
 
-    /home/louisna/flexicast-experiments/venv/bin/python3 /home/louisna/fc-file-transfer/read_tshark.py .
+    /home/louisna/fc-file-transfer/venv/bin/python3 $CUR_PATH/stress/read_tshark.py .
 
     # Read the QLOG for the congestion window.
     # First cut the last line to be sure that it will not panic.
     sed -i '$ d' server-fc-flow-0.sqlog
-    /home/louisna/flexicast-experiments/venv/bin/python3 /home/louisna/fc-file-transfer/read_qlog.py server-fc-flow-0.sqlog
+    /home/louisna/fc-file-transfer/venv/bin/python3 $CUR_PATH/stress/read_qlog.py server-fc-flow-0.sqlog
 fi
 
 
@@ -258,8 +262,8 @@ for P in $(seq $NB_CLIENTS) ; do
     ip link set npfnsmc-veth-$P netns npfnsmc up
     ip netns exec npfnsmc ip addr add 10.7.\$((1 + $P)).1/24 dev npfnsmc-veth-$P
     ip netns exec $ns ip addr add 10.7.\$((1 + $P)).2/24 dev $ns-vethmc
-    ip netns exec npfnsmc tc qdisc add dev npfnsmc-veth-$P root rate ${BANDWIDTH}mbit
-    ip netns exec $ns tc qdisc add dev $ns-vethmc root netem rate ${BANDWIDTH}mbit
+    ip netns exec npfnsmc tc qdisc add dev npfnsmc-veth-$P root netem rate ${BANDWIDTH}mbit loss ${LOSSES}%
+    ip netns exec $ns tc qdisc add dev $ns-vethmc root netem rate ${BANDWIDTH}mbit loss ${LOSSES}%
 
     ### Route for multicast.
     ip netns exec $ns ip route add 239.239.239.35 dev $ns-vethmc
@@ -295,12 +299,12 @@ sudo ip netns exec npfnss ethtool -K ns-veth-p0 gso off
 sudo ip netns exec npfnss tc qdisc del root dev ns-veth-p0
 if [ $SHAPING -ne 0 ] ; then
     # sudo ip netns exec npfnss tc qdisc add dev ns-veth-p0 root netem rate 800mbit limit 5000
-    sudo ip netns exec npfnss tc qdisc add dev ns-veth-p0 root netem rate ${SHAPING}mbit limit 5000
+    sudo ip netns exec npfnss tc qdisc add dev ns-veth-p0 root netem rate ${SHAPING}mbit limit 5000 
 fi
 
 # Add bandwidth limit on the link between the first and multicast routers.
-ip netns exec npfnsr tc qdisc add dev ns-veth-s0 root netem delay 5ms rate ${BANDWIDTH}mbit
-ip netns exec npfnsmc tc qdisc add dev ns-veth-mc root netem delay 5ms rate ${BANDWIDTH}mbit
+ip netns exec npfnsr tc qdisc add dev ns-veth-s0 root netem delay 5ms rate ${BANDWIDTH}mbit loss ${LOSSES}%
+ip netns exec npfnsmc tc qdisc add dev ns-veth-mc root netem delay 5ms rate ${BANDWIDTH}mbit loss ${LOSSES}%
 
 # Add a route between the source and the multicast router.
 sudo ip netns exec npfnss ip route add 10.0.0.2 via 10.10.1.2
