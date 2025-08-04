@@ -5,7 +5,6 @@ result_append={UC-DOWN,UC-UP,MC}
 %variables
 NB_CLIENTS=1
 MULTICAST=1
-TIMER=0
 CWND=50000000
 TCPDUMP=1
 TCPDUMP_GRANULARITY=0.1
@@ -18,27 +17,50 @@ TCP_CONCURRENT=0
 SENDMMSG=0
 PROXY=0
 LOSSES=0
+FBDELAY=100
 PATH=/home/louisna/multicast-quic
 CUR_PATH=/home/louisna/fc-file-transfer
+NORM_PATH=/home/louisna/norm/build
+MC_FAILURE=0
+FAILURE_PROBA=1.0
+FAILURE=40
+FAILURE_DURATION=3000
+FAILURE_INTERVAL=7000
+
+{
+    norm_vs_fcquic:TIMER={0,5,0}
+    norm_vs_fcquic:NORM={0,0,1}
+    fcquic:NORM=0
+    fcquic:TIMER=0
+}
 
 // ******** INIT ******** //
 %init@receiver
 echo $PATH
 cd $PATH/apps
-~/.cargo/bin/cargo build --features qlog --bin fc-recv-file-transfer
-~/.cargo/bin/cargo build --features qlog --bin fc-flow-file-transfer
+RUSTFLAGS="--cfg tokio_unstable" ~/.cargo/bin/cargo build --features qlog,tokio-tracing --bin fc-recv-file-transfer --release
+RUSTFLAGS="--cfg tokio_unstable" ~/.cargo/bin/cargo build --features qlog,tokio-tracing --bin fc-flow-file-transfer --release
 cd $CUR_PATH/stress/dummy-mc
-~/.cargo/bin/cargo build
+~/.cargo/bin/cargo build --bins --release
 
 // ******** RECEIVER ******** //
-%script@receiver delay=1 waitfor=NS_READY autokill=false
+%script@receiver delay=5 waitfor=NS_READY autokill=false
 RES_DIR=res-${MULTICAST}-${NB_CLIENTS}-${TIMER}
 cd $CUR_PATH/${RES_DIR}
 for i in $(seq $NB_CLIENTS) ; do
-    IPADDR=10.7.\$((1 + $i)).2
-    OUTFILE=out_${i}.data
 
-    RUST_LOG=trace ip netns exec npfns$i $PATH/target/debug/fc-recv-file-transfer https://10.10.1.1:5678/${OUTFILE} -l $IPADDR $(( "--flexicast" if $MULTICAST else "" )) --flow-control $FLOWCONTROL $(( "--proxy" if $PROXY else "" )) &> client_${i}.log &
+    if [ $NORM -eq 1 ] ; then
+        # Remove old repository.
+        rm -rf /tmp/node$i &> /dev/null
+        mkdir /tmp/node$i
+
+        ip netns exec npfns$i $NORM_PATH/normapp rxcachedir /tmp/node$i debug 0 addr 239.239.239.35/6001 unicastNacks ackshot &> recv_${i}.log &
+    else
+        IPADDR=10.7.\$((1 + $i)).2
+        OUTFILE=out_${i}.data
+
+        RUST_LOG=error ip netns exec npfns$i $PATH/target/release/fc-recv-file-transfer https://10.10.1.1:5678/${OUTFILE} -l $IPADDR $(( "--flexicast" if $MULTICAST else "" )) --flow-control $FLOWCONTROL $(( "--proxy" if $PROXY else "" )) &> /tmp/client${i}.log &
+    fi
 
     sleep 0.01
 done
@@ -56,12 +78,21 @@ RES_DIR=res-${MULTICAST}-${NB_CLIENTS}-${TIMER}
 rm -rf ${RES_DIR}
 mkdir ${RES_DIR}
 
-# Start flexicast source.
 cd $CUR_PATH/${RES_DIR}
 echo "EVENT SERVER_START"
-QLOGDIR="." RUST_LOG=trace ip netns exec npfnss $PATH/target/debug/fc-flow-file-transfer --src 10.10.1.1:5678 --fc-timer $TIMER --cert-path $PATH/apps/src/bin/ -r test_server_output.txt -k server_key.txt --mc-addr $(( "10.0.0.2:4434" if $PROXY else "239.239.239.35:4434" )) $(( "--flexicast" if $MULTICAST else "" )) --wait $NB_CLIENTS --unicast --fc-cwnd $CWND --transfer-kind bytes:${BYTES} --initial-fc-flow $FLOWCONTROL $(( "--sendmmsg 1" if $SENDMMSG else "" )) --ctl-ack-delay 0 &> server.log &
-## Wait a bit before to let receivers join the flow.
-sleep 10
+
+# Create the data file.
+dd if=/dev/zero of=data.data bs=$BYTES count=1
+
+if [ $NORM -eq 1 ] ; then
+    ip netns exec npfnss $NORM_PATH/normapp debug 0 addr 239.239.239.35/6001 sendfile data.data cc on oneshot
+
+    # Once the source stops, we know we can stop the receivers as well.
+    pkill normapp
+else
+    # Start flexicast source.
+    QLOGDIR="." RUST_LOG=error ip netns exec npfnss $PATH/target/release/fc-flow-file-transfer --src 10.10.1.1:5678 --fc-timer $TIMER --cert-path $PATH/apps/src/bin/ -r test_server_output.txt -k server_key.txt --mc-addr $(( "10.0.0.2:4434" if $PROXY else "239.239.239.35:4434" )) $(( "--flexicast" if $MULTICAST else "" )) --wait $NB_CLIENTS --unicast --fc-cwnd $CWND --transfer-kind file:data.data --initial-fc-flow $FLOWCONTROL $(( "--sendmmsg 1" if $SENDMMSG else "" )) --ctl-ack-delay 0 --fall-back-delay $FBDELAY 2> /tmp/server.log
+fi
 
 
 // ******** PROXY ******** //
@@ -69,10 +100,19 @@ sleep 10
 if [ $PROXY -ne 0 ] ; then
     echo "START PROXY"
 
-    ip netns exec npfnsmc $CUR_PATH/stress/dummy-mc/target/debug/dummy-mc 10.0.0.2:4434 10.0.0.2 $NB_CLIENTS
+    ip netns exec npfnsmc $CUR_PATH/stress/dummy-mc/target/release/dummy-mc 10.0.0.2:4434 10.0.0.2 $NB_CLIENTS
 
     echo "STOPPED PROXY"
 fi
+
+// ******** MC FAILURE ******** //
+%script@failure sudo=true waitfor=SERVER_START delay=10 autokill=false
+if [ $MC_FAILURE -ne 0 ] ; then
+    cd $CUR_PATH/stress/dummy-mc
+    echo "Start changing the state of some links"
+    RUST_LOG=info $CUR_PATH/stress/dummy-mc/target/release/mc_failure $(($NB_CLIENTS - 1)) --fail-duration $FAILURE_DURATION --fail-dist $FAILURE_INTERVAL --duration $FAILURE --proba $FAILURE_PROBA --seed 1
+fi
+
 
 
 // ********* KILLER ********* //
@@ -121,6 +161,9 @@ if [ $TCPDUMP -ne 0 ] ; then
     wait
 
     /home/louisna/fc-file-transfer/venv/bin/python3 $CUR_PATH/stress/read_tshark.py .
+
+    # Check output.
+    python3 $CUR_PATH/stress/local/check_output.py --nb $NB_CLIENTS --size $BYTES $CUR_PATH/${RES_DIR}
 
     # Read the QLOG for the congestion window.
     # First cut the last line to be sure that it will not panic.
@@ -248,8 +291,8 @@ for P in $(seq $NB_CLIENTS) ; do
     ip link set npfnss-veth-$P netns npfnsuc up
     ip netns exec npfnsuc ip addr add 10.5.\$((1 + $P)).1/24 dev npfnss-veth-$P
     ip netns exec $ns ip addr add 10.5.\$((1 + $P)).2/24 dev $ns-veths
-    ip netns exec npfnsuc tc qdisc add dev npfnss-veth-$P root netem rate ${BANDWIDTH}mbit
-    ip netns exec $ns tc qdisc add dev $ns-veths root netem rate ${BANDWIDTH}mbit
+    ip netns exec npfnsuc tc qdisc add dev npfnss-veth-$P root netem rate 25mbit
+    ip netns exec $ns tc qdisc add dev $ns-veths root netem rate 25mbit
 
     ### Link with multicast router.
     ip link add $ns-vethmc type veth peer name npfnsmc-veth-$P

@@ -1,48 +1,26 @@
 import matplotlib.pyplot as plt
-import os
-from read_tshark import parse_tshark_file
+import seaborn as sns
+import pandas as pd
 
 
-def get_all_dirs(f):
-    res = list()
-    for d in os.listdir(f):
-        if d.startswith("res-"):
-            res.append(os.path.join(f, d))
-    return res
+def plot_fcquic_vs_norm(filename, output, do_timer=True):
+    # Read data.
+    df = pd.read_csv(filename)
+    
+    fig, axs = plt.subplots(3, 1, sharex=True)
 
+    if do_timer:
+        cols = ["NORM", "TIMER"]
+    else:
+        cols = ["NORM"]
+    sns.lineplot(df, x="TIME", y="y_MC", hue=df[cols].apply(tuple, axis=1), ax=axs[0])
+    sns.lineplot(df, x="TIME", y="y_UC-DOWN", hue=df[cols].apply(tuple, axis=1), ax=axs[1])
+    sns.lineplot(df, x="TIME", y="y_UC-UP", hue=df[cols].apply(tuple, axis=1), ax=axs[2])
 
-def plot(all_dirs):
-    fig, axs = plt.subplots(2, 1, sharex=True)
-
-    # Get the labels of the directories.
-    for d in all_dirs:
-        tab = d.split("-")
-        nb_client = int(tab[2])
-        timer = int(tab[3])
-        label = f"Nb client={nb_client}, timer={timer}"
-
-        # Download.
-        download_file = os.path.join(d, "uc-down.txt")
-        x, y = parse_tshark_file(download_file)
-        axs[0].plot(x, y, label=label)
-
-        # Upload.
-        upload_file = os.path.join(d, "uc-up.txt")
-        x, y = parse_tshark_file(upload_file)
-        if label == "Nb client=2, timer=0":
-            y = [i * 10 for i in y]
-        axs[1].plot(x, y, label=label)
-
-    axs[1].set_xlabel("Time [s]")
-    axs[0].set_ylabel("Download [Mbps]")
-    axs[1].set_ylabel("Upload [Mbps]")
-
-    axs[1].legend()
-
-    plt.savefig("test.pdf")
+    plt.savefig(output)
 
 
 if __name__ == "__main__":
-    all_dirs = get_all_dirs(".")
-
-    plot(all_dirs)
+    plot_fcquic_vs_norm("local/output-TIME.csv", output="fcquic_vs_norm_loss_0.pdf")
+    plot_fcquic_vs_norm("local/output-loss-TIME.csv", output="fcquic_vs_norm_loss_1.pdf")
+    plot_fcquic_vs_norm("local/output-failure-10-TIME.csv", output="fcquic_vs_norm_failure.pdf", do_timer=False)

@@ -7,14 +7,18 @@ def check_size(args):
     error = False
     for i in range(args.nb):
         filename = os.path.join(args.directory, f"out_{i + 1}.data")
-        size = os.path.getsize(filename)
-        if size != args.size:
-            print(f"Not the correct size: {filename}: {size} while expected {args.size}")
-            error = True
+        try:
+            size = os.path.getsize(filename)
+            if size != args.size:
+                print(f"Not the correct size: {filename}: {size} while expected {args.size}")
+                error = True
+        except Exception:
+            print("RESULT-VALIDOUTPUT 2")
+            return    
     if not error:
-        print("All files have the expected size")
+        print("RESULT-VALIDOUTPUT 1")
     else:
-        sys.exit(1)
+        print("RESULT-VALIDOUTPUT 3")
 
 
 

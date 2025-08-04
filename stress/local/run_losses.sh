@@ -3,18 +3,14 @@
 sudo -E \
     /home/louisna/quoack-experiments/venv/bin/npf-compare\
     local:Multicast --test transfer.npf\
-    --variables "NB_CLIENTS={2}"\
+    --variables "NB_CLIENTS={10}"\
     TCPDUMP_GRANULARITY=1\
-    "TIMER={0}"\
-    BYTES=3000000\
+    BYTES=200000\
     SHAPING=0\
-    PROXY=1\
+    PROXY=0\
     CWND=cubic\
-    LOSSES=5\
+    LOSSES={10}\
     --config n_runs=1 --show-cmd\
-    --single-output output.csv\
+    --single-output output-loss-test.csv\
+    --tags fcquic\
     --force-retest
-
-
-# Check the output.
-python3 check_output.py --nb 2 --size 3000000 ../../res-1-2-0
