@@ -5,11 +5,9 @@ import seaborn as sns
 import pandas as pd
 
 
-def parse_file(filename):
+def parse_file(filename, fields = ["total_busy_duration", "max_busy_duration", "min_busy_duration", "elapsed"]):
     with open(filename) as fd:
         data = fd.read().split("\n")
-    
-    fields = ["total_busy_duration", "max_busy_duration", "min_busy_duration", "elapsed"]
 
     values_time = []
     for line in data:
@@ -29,7 +27,7 @@ def parse_file(filename):
                 elif v[-1] == "s":
                     value = float(v[:-2]) * 1000
                 else:
-                    print("Unknown: ", v)
+                    value = float(v)
                 this_time[field] = value
         if len(this_time) > 0:
             values_time.append(this_time)
@@ -39,7 +37,7 @@ def parse_file(filename):
     return df
 
 
-def plot_metrics(df):
+def plot_min_max(df):
     fig, ax = plt.subplots()
 
     # Get the business as a ratio.
@@ -58,10 +56,38 @@ def plot_metrics(df):
     plt.savefig("business.pdf")
 
 
+def plot_mean_busy(df_old, df_new):
+    fig, ax = plt.subplots()
+
+    # Get the idle ratio.
+    field_y = "mean_idle_duration"
+    for df in [df_old, df_new]:
+        df[field_y] = df["total_idle_duration"] / df["total_idled_count"]
+    
+    field_x = "version"
+    df_old[field_x] = "Old"
+    df_new[field_x] = "New"
+
+    df = pd.concat([df_old, df_new])
+    df = df[df[field_y].notnull()]
+
+    sns.boxplot(data=df, x=field_x, y=field_y, ax=ax, showfliers=False)
+
+    ax.yaxis.grid(True)
+    ax.set_axisbelow(True)
+    ax.set_ylabel("Mean idle duration [ms]")
+    plt.savefig("controller_idle.pdf")
+
+    
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("filename")
+    parser.add_argument("filename_old")
+    parser.add_argument("filename_new")
     args = parser.parse_args()
 
-    df = parse_file(args.filename)
-    plot_metrics(df)
+    df_old = parse_file(args.filename_old, fields=["total_idle_duration", "total_idled_count"])
+    df_new = parse_file(args.filename_new, fields=["total_idle_duration", "total_idled_count"])
+
+    plot_mean_busy(df_old, df_new)

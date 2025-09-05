@@ -1,5 +1,5 @@
 %config
-timeout=180
+timeout=600
 var_names+={UC-RATE-SUM:Unicast Rate,MC-RATE-SUM:Multicast Rate}
 accept_zero={PROXY-DROPPED,PROXY-TXDROPPED,MC-RATE_SUM}
 result_add={UCBYTES,MCBYTES,BYTES,CLIENTGP,ERROR}
@@ -8,8 +8,8 @@ result_append={DLTIME}
 %variables
 MULTICAST=1
 FW_MULTICAST=1
-DEBUG=0
 SERVER_DEBUG=0
+DEBUG=0
 NS_PREFIX=10.20.
 TIMER=300
 NB_CLIENTS=1
@@ -22,18 +22,36 @@ SENDMMSG=0
 FLOWCONTROL=1000000
 BYTES=5000000000
 CCA=cubic
+RUSTLOG=info
+NORM_ROBUST_FACTOR=20
+PATH=/users/louisna/multicast-quic
+CUR_PATH=/users/users2/louisna/fc-file-transfer
+NORM_PATH=/users/users2/louisna/norm/build
+FBDELAY=100
+NORM=0
 
-%import@client cpuload waitfor=NS_READY
-%import@server cpuload waitfor=NS_READY
+{
+    norm_vs_fcquic:TIMER={0,5,0}
+    norm_vs_fcquic:NORM={0,0,1}
+    fcquic:NORM=0
+    fcquic:TIMER=0
+    norm:NORM={1}
+    norm:TIMER=0
+}
+
+//%import@client cpuload waitfor=NS_READY
+//%import@server cpuload waitfor=NS_READY
 //%import@client dev_rate waitfor=NS_READY
 //%import@server dev_rate waitfor=NS_READY RATE_THRESH=1000000 SIDE=tx
 
 %script@client sudo=true autokill=false
-pkill mc-
+pkill fc-
 
 %init@client
 cd ~/multicast-quic
- ~/.cargo/bin/cargo build --manifest-path ~/multicast-quic/apps/Cargo.toml --bin fc-recv $(( "--release " if not $DEBUG else "" ))
+ ~/.cargo/bin/cargo build --manifest-path ~/multicast-quic/apps/Cargo.toml --bin fc-recv $(( "--release " if not $DEBUG else "" )) &> /dev/null
+RUSTFLAGS="--cfg tokio_unstable" ~/.cargo/bin/cargo build --features qlog,tokio-tracing --bin fc-recv-file-transfer $(( "--release " if not $DEBUG else "" )) &> /dev/null
+RUSTFLAGS="--cfg tokio_unstable" ~/.cargo/bin/cargo build --features qlog,tokio-tracing --bin fc-flow-file-transfer $(( "--release " if not $DEBUG else "" )) &> /dev/null
 
 %file@client exec_client.sh
 cd /dev/shm
@@ -41,16 +59,24 @@ ID=$1
 MAX=$2
 NPF_NODE_ID=$3
 echo "Launching $ID..."
-export RUST_LOG=$(("debug" if $DEBUG else "err"))
 if [ $PURE_UDP -ne 0 ] ; then
     echo "Using pure UDP"
     cd ~/flexicast-experiments/dummy
     ~/.cargo/bin/cargo run --release --bin listen_uc --manifest-path ~/flexicast-experiments/dummy/Cargo.toml -- 0.0.0.0:4433 &> client_${ID}.log
 else
     if [ $MULTICAST -ne 0 ] ; then
-        nice -n 3 ~/multicast-quic/target/$(( "debug" if $DEBUG else "release"))/fc-recv https://10.10.2.2:5678/out_${ID}.txt -l 10.10.2.0 -o client_test_${ID}.txt --kill-gst $(( "--flexicast --proxy" if $MULTICAST else "" )) $(( "--ack-elicit" if $ACK_ELICIT else "" )) --flow-control $FLOWCONTROL &> client_${ID}.log
+        if [ $NORM -eq 1 ] ; then
+            # Remove old repository.
+            rm -rf /tmp/node$ID &> /dev/null
+            mkdir /tmp/node$ID
+
+            nice -3 $NORM_PATH/normapp rxcachedir /tmp/node$i debug 0 addr 239.239.239.35/6001 unicastNacks ackshot &> recv_${ID}.log &
+
+        else
+            RUST_LOG=info ~/multicast-quic/target/$(( "debug" if $DEBUG else "release"))/fc-recv-file-transfer https://10.10.2.3:5678/out_${ID}.txt -l 10.10.2.0 $(( "--flexicast --proxy" if $MULTICAST else "" )) --flow-control $FLOWCONTROL &> /dev/shm/client${ID}.log &
+        fi
     else
-        nice -n 3 ~/multicast-quic/target/$(( "debug" if $DEBUG else "release"))/fc-recv https://10.10.2.\$(( 2 + $NPF_NODE_ID)):567${NPF_NODE_ID}/out_${ID}.txt -l 10.10.2.0 -o client_test_${ID}.txt --kill-gst $(( "--flexicast --proxy" if $MULTICAST else "" )) $(( "--ack-elicit" if $ACK_ELICIT else "" )) --flow-control $FLOWCONTROL &> client_${ID}.log
+        nice -n 3 fc-recv-file-transfer https://10.10.2.\$(( 2 + $NPF_NODE_ID)):567${NPF_NODE_ID}/out_${ID}.txt -l 10.10.2.0 $(( "--flexicast" if $MULTICAST else "" )) --flow-control $FLOWCONTROL &> /tmp/client${ID}.log &
     fi
 fi
 
@@ -63,10 +89,11 @@ fi
 
 %script@client delay=2 waitfor=PROXY_READY autokill=true
 for i in $(seq $NB_CLIENTS) ; do
-    sudo ip netns exec npfns$i bash exec_client.sh  $i $NB_CLIENTS $NPF_NODE_ID &
-    sleep 0.01
+    sudo ip netns exec npfns$i bash exec_client.sh $i $NB_CLIENTS $NPF_NODE_ID &
+    sleep 0.10
 done
 echo "Waiting for clients to finish..."
+sleep 500
 wait
 echo "Clients finished!"
 #wait -n
@@ -160,7 +187,7 @@ pkill fc-
 
 echo "Server!"
 #sudo ifconfig enp65s0f0 10.10.2.2 netmask 255.255.255.0
-sudo ip route add 10.20.0.0/24 dev enp65s0f0 via 10.10.2.1 &> /dev/null
+sudo ip route add 10.20.0.0/16 dev enp65s0f0 via 10.10.2.1 &> /dev/null
 
 # Shaping
 sudo ethtool -K enp65s0f0 tso off
@@ -172,7 +199,7 @@ sudo ip addr add 10.10.2.5/24 dev enp65s0f0
 if [ $MULTICAST -ne 0 ] ; then
     # But do not do shaping if we use sendmmsg.
     if [ $SENDMMSG -eq 0 ] ; then
-        # sudo tc qdisc add dev enp65s0f0 root netem rate 900mbit limit 3000
+        # sudo tc qdisc add dev enp65s0f0 root netem rate 300mbit limit 10000
         # sudo tc qdisc add dev enp65s0f0 root netem rate 70mbit limit 10000
         echo "Doing nothing"
     fi
@@ -184,12 +211,21 @@ if [ $PURE_UDP -ne 0 ] ; then
     ~/.cargo/bin/cargo run --release --bin simple_mc --manifest-path ~/flexicast-experiments/dummy/Cargo.toml -- 127.0.0.1:11111 10.10.2.1:4433 &
 else
     cd ~/multicast-quic
+    # Create the data file.
+    dd if=/dev/zero of=data.data bs=$BYTES count=1
+
     # Replace the number of threads on the fly. Not very clean.
-    sed -i '150s/.*/#[tokio::main(flavor = "multi_thread", worker_threads = $NTHREADS)]/' apps/src/bin/fc-source-tokio.rs
+    # sed -i '150s/.*/#[tokio::main(flavor = "multi_thread", worker_threads = $NTHREADS)]/' apps/src/bin/fc-source-tokio.rs
     # Run multiple parallel instances if unicast is used.
     
     if [ $MULTICAST -ne 0 ] ; then
-        RUST_LOG=$(("trace" if $SERVER_DEBUG else "err")) ~/.cargo/bin/cargo run --bin fc-source-tokio --manifest-path ~/multicast-quic/apps/Cargo.toml $(( "--release" if not $SERVER_DEBUG else "" )) -- --src 10.10.2.2:5678  --fc-timer $TIMER --cert-path ~/multicast-quic/apps/src/bin/ -r test_server_output.txt -k server_key.txt --mc-addr 10.10.2.1:4433 $(( "--flexicast" if $MULTICAST else "" )) --wait $(( $NB_CLIENTS * ${client:node} )) $(( "--probe-path" if $PROBE_PATH else "" )) $(( "--sendmmsg 10 " if $SENDMMSG else "" )) --fc-cwnd $CCA --transfer-kind bytes:${BYTES} --initial-fc-flow $FLOWCONTROL --ctl-ack-delay 1 > server.log 2>&1 &
+        if [ $NORM -eq 1 ] ; then
+            $NORM_PATH/normapp debug 0 addr 239.239.239.35/6001 sendfile data.data cc on oneshot txcachebounds 1:1:100 txrobustfactor $NORM_ROBUST_FACTOR
+            # Once the source stops, we know we can stop the receivers as well.
+            pkill normapp
+        else
+            RUST_LOG=$RUSTLOG $PATH/target/release/fc-flow-file-transfer --src 10.10.2.3:5678  --fc-timer $TIMER --cert-path $PATH/apps/src/bin/ --mc-addr 10.10.2.1:4433 --flexicast --wait $(( $NB_CLIENTS * ${client:node} )) $(( "--probe-path" if $PROBE_PATH else "" )) $(( "--sendmmsg 10 " if $SENDMMSG else "" )) --fc-cwnd $CCA --transfer-kind file:data.data --initial-fc-flow $FLOWCONTROL --ctl-ack-delay 0 --fall-back-delay $FBDELAY --unicast > /dev/shm/server.log 2>&1 &
+        fi
     else
         RUST_LOG=$(("trace" if $SERVER_DEBUG else "err")) ~/.cargo/bin/cargo run --bin fc-source-tokio --manifest-path ~/multicast-quic/apps/Cargo.toml $(( "--release" if not $SERVER_DEBUG else "" )) -- --src 10.10.2.2:5670  --fc-timer $TIMER --cert-path ~/multicast-quic/apps/src/bin/ -r test_server_output.txt -k server_key.txt --unicast --wait $NB_CLIENTS --unicast-unlimited-cwnd > server.log 2>&1 &
         RUST_LOG=$(("trace" if $SERVER_DEBUG else "err")) ~/.cargo/bin/cargo run --bin fc-source-tokio --manifest-path ~/multicast-quic/apps/Cargo.toml $(( "--release" if not $SERVER_DEBUG else "" )) -- --src 10.10.2.3:5671  --fc-timer $TIMER --cert-path ~/multicast-quic/apps/src/bin/ -r test_server_output.txt -k server_key.txt --unicast --wait $NB_CLIENTS --unicast-unlimited-cwnd > server.log 2>&1 &
@@ -198,7 +234,7 @@ else
     fi
 fi
 echo "Wait for the clients to setup before launching the sauce"
-sleep 120
+sleep 500
 
 echo "Server ended!"
 sleep 10

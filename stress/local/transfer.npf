@@ -10,7 +10,6 @@ TCPDUMP=1
 TCPDUMP_GRANULARITY=0.1
 BYTES=100000000
 FLOWCONTROL=1000000
-AGGR_DELAY=5
 SHAPING=0
 BANDWIDTH=20
 TCP_CONCURRENT=0
@@ -18,20 +17,24 @@ SENDMMSG=0
 PROXY=0
 LOSSES=0
 FBDELAY=100
-PATH=/home/louisna/multicast-quic
-CUR_PATH=/home/louisna/fc-file-transfer
-NORM_PATH=/home/louisna/norm/build
+PATH=/etinfo/users2/louisna/multicast-quic
+CUR_PATH=/etinfo/users2/louisna/fc-file-transfer
+NORM_PATH=/etinfo/users2/louisna/norm/build
 MC_FAILURE=0
 FAILURE_PROBA=1.0
 FAILURE=40
 FAILURE_DURATION=3000
 FAILURE_INTERVAL=7000
+RUSTLOG=info
+NORM_ROBUST_FACTOR=20
 
 {
     norm_vs_fcquic:TIMER={0,5,0}
     norm_vs_fcquic:NORM={0,0,1}
     fcquic:NORM=0
     fcquic:TIMER=0
+    norm:NORM={1}
+    norm:TIMER=0
 }
 
 // ******** INIT ******** //
@@ -59,7 +62,7 @@ for i in $(seq $NB_CLIENTS) ; do
         IPADDR=10.7.\$((1 + $i)).2
         OUTFILE=out_${i}.data
 
-        RUST_LOG=error ip netns exec npfns$i $PATH/target/release/fc-recv-file-transfer https://10.10.1.1:5678/${OUTFILE} -l $IPADDR $(( "--flexicast" if $MULTICAST else "" )) --flow-control $FLOWCONTROL $(( "--proxy" if $PROXY else "" )) &> /tmp/client${i}.log &
+        RUST_LOG=$RUSTLOG ip netns exec npfns$i $PATH/target/release/fc-recv-file-transfer https://10.10.1.1:5678/${OUTFILE} -l $IPADDR $(( "--flexicast" if $MULTICAST else "" )) --flow-control $FLOWCONTROL $(( "--proxy" if $PROXY else "" )) &> /tmp/client${i}.log &
     fi
 
     sleep 0.01
@@ -85,13 +88,13 @@ echo "EVENT SERVER_START"
 dd if=/dev/zero of=data.data bs=$BYTES count=1
 
 if [ $NORM -eq 1 ] ; then
-    ip netns exec npfnss $NORM_PATH/normapp debug 0 addr 239.239.239.35/6001 sendfile data.data cc on oneshot
+    ip netns exec npfnss $NORM_PATH/normapp debug 0 addr 239.239.239.35/6001 sendfile data.data cc on oneshot txcachebounds 1:1:100 txrobustfactor $NORM_ROBUST_FACTOR
 
     # Once the source stops, we know we can stop the receivers as well.
     pkill normapp
 else
     # Start flexicast source.
-    QLOGDIR="." RUST_LOG=error ip netns exec npfnss $PATH/target/release/fc-flow-file-transfer --src 10.10.1.1:5678 --fc-timer $TIMER --cert-path $PATH/apps/src/bin/ -r test_server_output.txt -k server_key.txt --mc-addr $(( "10.0.0.2:4434" if $PROXY else "239.239.239.35:4434" )) $(( "--flexicast" if $MULTICAST else "" )) --wait $NB_CLIENTS --unicast --fc-cwnd $CWND --transfer-kind file:data.data --initial-fc-flow $FLOWCONTROL $(( "--sendmmsg 1" if $SENDMMSG else "" )) --ctl-ack-delay 0 --fall-back-delay $FBDELAY 2> /tmp/server.log
+    QLOGDIR="." RUST_LOG=$RUSTLOG ip netns exec npfnss $PATH/target/release/fc-flow-file-transfer --src 10.10.1.1:5678 --fc-timer $TIMER --cert-path $PATH/apps/src/bin/ --mc-addr $(( "10.0.0.2:4434" if $PROXY else "239.239.239.35:4434" )) $(( "--flexicast" if $MULTICAST else "" )) --wait $NB_CLIENTS --unicast --fc-cwnd $CWND --transfer-kind file:data.data --initial-fc-flow $FLOWCONTROL $(( "--sendmmsg 1" if $SENDMMSG else "" )) --ctl-ack-delay 0 --fall-back-delay $FBDELAY 2> /tmp/server.log
 fi
 
 
@@ -110,7 +113,8 @@ fi
 if [ $MC_FAILURE -ne 0 ] ; then
     cd $CUR_PATH/stress/dummy-mc
     echo "Start changing the state of some links"
-    RUST_LOG=info $CUR_PATH/stress/dummy-mc/target/release/mc_failure $(($NB_CLIENTS - 1)) --fail-duration $FAILURE_DURATION --fail-dist $FAILURE_INTERVAL --duration $FAILURE --proba $FAILURE_PROBA --seed 1
+    # RUST_LOG=info $CUR_PATH/stress/dummy-mc/target/release/mc_failure $(($NB_CLIENTS - 1)) --fail-duration $FAILURE_DURATION --fail-dist $FAILURE_INTERVAL --duration $FAILURE --proba $FAILURE_PROBA --seed 1
+    RUST_LOG=info $CUR_PATH/stress/dummy-mc/target/release/mc_failure 1 --fail-duration $FAILURE_DURATION --fail-dist $FAILURE_INTERVAL --duration $FAILURE --proba $FAILURE_PROBA --seed 1
 fi
 
 
@@ -149,10 +153,12 @@ RES_DIR=res-${MULTICAST}-${NB_CLIENTS}-${TIMER}
 cd $CUR_PATH/${RES_DIR}
 if [ $TCPDUMP -ne 0 ] ; then
     echo "Start tcpdump for unicast link"
-    ip netns exec npfnsuc tcpdump -w mobility-uc.pcap -i ns-veth-uc -s 60 host 10.10.1.1 &
+    ip netns exec npfnsuc tcpdump -w mobility-uc.pcap -i ns-veth-uc host 10.10.1.1 -s 60 &
 
     echo "Start tcpdump for multicast link"
-    ip netns exec npfnsmc tcpdump -w mobility-mc.pcap -i ns-veth-mc -s 60 host 10.10.1.1 &
+    ip netns exec npfnsmc tcpdump -w mobility-mc.pcap -i ns-veth-mc host 10.10.1.1 -s 60 &
+    ip netns exec npfns1 tcpdump -w mobility-1-mc.pcap -i npfns1-vethmc -s 60 &
+    ip netns exec npfns1 tcpdump -w mobility-1-uc.pcap -i npfns1-veths -s 60 &
     wait
 
     tshark -r mobility-uc.pcap -2 -R "ip.src==10.10.1.1" -q -z io,stat,$TCPDUMP_GRANULARITY > uc-down.txt
@@ -160,15 +166,17 @@ if [ $TCPDUMP -ne 0 ] ; then
     tshark -r mobility-mc.pcap -2 -R "ip.src==10.10.1.1" -q -z io,stat,$TCPDUMP_GRANULARITY > mc.txt
     wait
 
-    /home/louisna/fc-file-transfer/venv/bin/python3 $CUR_PATH/stress/read_tshark.py .
+    $CUR_PATH/venv/bin/python3 $CUR_PATH/stress/read_tshark.py .
 
     # Check output.
-    python3 $CUR_PATH/stress/local/check_output.py --nb $NB_CLIENTS --size $BYTES $CUR_PATH/${RES_DIR}
+
+    # python3 $CUR_PATH/stress/local/check_output.py --nb $NB_CLIENTS --size $BYTES $CUR_PATH/${RES_DIR}
+    python3 $CUR_PATH/stress/local/check_output.py --nb $NB_CLIENTS --size $BYTES $NORM
 
     # Read the QLOG for the congestion window.
     # First cut the last line to be sure that it will not panic.
-    sed -i '$ d' server-fc-flow-0.sqlog
-    /home/louisna/fc-file-transfer/venv/bin/python3 $CUR_PATH/stress/read_qlog.py server-fc-flow-0.sqlog
+    # sed -i '$ d' server-fc-flow-0.sqlog
+    # $CUR_PATH/venv/bin/python3 $CUR_PATH/stress/read_qlog.py server-fc-flow-0.sqlog
 fi
 
 
