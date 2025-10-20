@@ -1,0 +1,16 @@
+receivers:
+  - ssh_name: endor
+    ip: 192.168.1.165
+  - ssh_name: yavin
+    ip: 192.168.1.224
+  - ssh_name: mygeeto
+    ip: 192.168.1.142
+  - ssh_name: kessel
+    ip: 192.168.1.217
+  - ssh_name: nuc-pe
+    ip: 192.168.1.175
+  - ssh_name: rpi3-pe
+    ip: 192.168.1.144
+source:
+  - ssh_name: rpi5-pe
+    ip: 192.168.1.111

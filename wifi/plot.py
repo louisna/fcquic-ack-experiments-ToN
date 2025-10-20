@@ -1,62 +1,257 @@
 import matplotlib.pyplot as plt
-import os
 import seaborn as sns
+import pandas as pd
+import os
+from utils import *
+import csv
+from mpl_toolkits.axes_grid1 import make_axes_locatable
 
 
-def read_file(filename, tcp=False):
+def read_directories(root, prefix="res-", parse_qlog=False):
+    data = list()
+
+    for d in os.listdir(root):
+        if not d.startswith(prefix): continue
+        print(d)
+
+        tab = d.split("-")
+        if tab[1] == "True":
+            unicast = "QUIC"
+        else:
+            unicast = "FCQUIC"
+        size = int(tab[2])
+        nb_recv = int(tab[3])
+        delay = int(tab[4])
+
+        if parse_qlog == 1:
+            # Use blazingqlog to get the time of fin.
+            cmd = f'parallel -j 5 "blazingqlog" "{{1}}" "--pattern data/frames/fin -c" "{{1}}.csv" ::: $(find {os.path.join(root, d)} | grep "sqlog$") '
+            os.system(cmd)
+
+        # Read the last line of the file.
+        for filename in os.listdir(os.path.join(root, d)):
+            if parse_qlog == 1:
+                if filename[-4:] != ".csv": continue
+                try:
+                    with open(os.path.join(root, d, filename)) as fd:
+                        csv_data = [i for i in csv.reader(fd)]
+                        data.append([unicast, size, nb_recv, float(csv_data[-1][0]), delay])
+                except Exception as e:
+                    print(f"Impossible to get the fin of file {filename}")
+            elif parse_qlog >= 2:
+                if filename[-4:] != ".log": continue
+                if parse_qlog == 3 and unicast == "QUIC":
+                    if not filename.startswith("log-server"): continue
+                    try:
+                        with open(os.path.join(root, d, filename)) as fd:
+                            data_lines = fd.read().split("\n")
+                            # First line is start.
+                            start = int(data_lines[0].split(" ")[-1])
+                            # Last line should be the last join.
+                            end = int(data_lines[-2].split(" ")[-1])
+                            time_spend = (end - start)  # Already is millis.
+                            data.append([unicast, size, nb_recv, time_spend, delay])
+                            print(time_spend)
+                    except Exception as e:
+                        print(f"Cannot parse 3 filename: {filename}")
+                else:
+                    try:
+                        with open(os.path.join(root, d, filename)) as fd:
+                            data_lines = fd.read().split("\n")
+                            for line in data_lines:
+                                if line.startswith("End of transfer"):
+                                    tab = line.split(" ")
+                                    if unicast == "QUIC":
+                                        time_spend = float(tab[-1])
+                                    else:
+                                        # time_spend = float(tab[7][:-1])  # This including overhead
+                                        time_spend = float(tab[-1])
+                                    data.append([unicast, size, nb_recv, time_spend, delay])
+                                    break
+
+                    except Exception as e:
+                        print(f"Cannot parse file {filename}: {e}")
+            else:
+                with open(os.path.join(root, d, filename)) as fd:
+                    line = fd.read().split("\n")[-2]
+                    time_spend = float(line.split(",")[0].split(":")[1])
+                    data.append([unicast, size, nb_recv, time_spend, delay])
+        
+
+    df = pd.DataFrame(data, columns=["Proto", "Size", "Nb", "RCT", "Delay"])
+
+    return df
+
+
+# Parse tshark result.
+def parse_tshark(filename, name, nb_recv, stop_at=None):
     with open(filename) as fd:
         data = fd.read().split("\n")
     
+    # Need to skip the first 12 lines.
+    data = data[12:-2]
+    
+    # The data is by Bps.
     res = list()
     for i, line in enumerate(data):
-        if len(line) == 0: continue
-        if tcp and i < 6: continue
-        try:
-            tab = line.strip().split(" ")
-            idx = -8
-            if tcp:
-                idx = -2
-            factor = 1
-            if tab[idx + 1].startswith("Kbits"):
-                factor *= 0.001
-            print(tab)
-            res.append(float(tab[idx]) * factor)
-        except Exception:
-            continue
+        if stop_at is not None and i >= stop_at: break
+        res.append((name, i, int(line.split(" ")[-2]) * 8 / 1000000, nb_recv))
+    
     return res
 
 
-def plot_wifi_perf(directory):
-    filenames = ["uc_1", "uc_2_1", "uc_2_2", "out_uc_3_1", "out_uc_3_2", "out_uc_3_3", "mc_pure", "mc2uc_1", "mc2uc_2", "out_mc_3_1", "out_mc_3_2", "out_mc_3_3", "out_tcp_3_1", "out_tcp_3_2", "out_tcp_3_3", "out_tcp_4_1", "out_tcp_4_2", "out_tcp_4_3", "out_tcp_4_4", "out_mc_4_1", "out_mc_4_2", "out_mc_4_3", "out_mc_4_4"]
-    labels = ["UC 1 Recv", "UC 2 Recv", "UC 2 Recv", "UC 3 Recv", "UC 3 Recv", "UC 3 Recv", "MC", "MC-2-UC 2 Recv", "MC-2-UC 2 Recv", "MC-2-UC 3 Recv", "MC-2-UC 3 Recv", "MC-2-UC 3 Recv", "TCP 3 Recv", "TCP 3 Recv", "TCP 3 Recv", "TCP 4 Recv", "TCP 4 Recv", "TCP 4 Recv", "TCP 4 Recv", "MC-2-UC 4 Recv", "MC-2-UC 4 Recv", "MC-2-UC 4 Recv", "MC-2-UC 4 Recv"]
+# Plot tshark bandwidth of the source.
+def plot_throughput_source(directory, nb_recv, stop_at=60):
+    # Each directory should contain a "output-mc.txt" file and "output-X.txt" files with X being an ID starting at 0.
+    res = parse_tshark(os.path.join(directory, "source.pcap-mc.txt"), "MC", nb_recv, stop_at)
 
-    data = dict()
-    for filename, label in zip(filenames, labels):
-        tcp = label.startswith("TCP")
-        res = read_file(os.path.join(directory, f"{filename}.txt"), tcp)
-        
-        l = data.get(label, list())
-        l += res
-        data[label] = l
+    filepath = os.path.join(directory, f"source.pcap-uc-down.txt")
+    v = parse_tshark(filepath, f"UC", nb_recv, stop_at)
+
+    res = res + v
     
     fig, ax = plt.subplots()
 
-    print(data)
-
+    df = pd.DataFrame(res, columns=["Path", "Time", "Nb Recv", "Bw"])
     colors = sns.color_palette("colorblind")
-    sns.boxplot(data=data, ax=ax, palette=colors)
-    ax.set_xticklabels(list(data.keys()), rotation=45)
-    ax.set_xlabel("Iperf experiment")
-    ax.set_ylabel("Throughput [Mbps]")
-    ax.set_title("UDP Iperf with 2 receivers (Very early results!)")
+    sns.lineplot(data=df, x="Time", y="Bw", ax=ax, hue="Path", palette=colors, style="Path", size="Path")
+
+    ax.set_title(directory)
+
+    tab = directory.split("-")
+    plt.savefig(f"throughput-{tab[-2]}-{tab[-1]}.pdf", bbox_inches="tight")
+
+
+def plot_duration(df: pd.DataFrame):
+    colors = sns.color_palette("colorblind")
+    
+    fig, ax = plt.subplots()
+
+    idx = df.groupby(["Proto", "Delay", "Nb", "Size"])["RCT"].transform(max) == df["RCT"]
+
+    sns.lineplot(data=df[idx], hue=df[['Proto', 'Delay']].apply(tuple, axis=1), x="Nb", y="RCT", ax=ax, palette=colors)
+
+    # Plot theoretical values.
+    MAX_UC = 25 * 2
+    MAX_MC = 25 * 2
+    SIZE = 160 * 1000
+    data = list()
+    for i in range(1, 5):
+        # Unicast: divided by 2.
+        uc_bw = MAX_UC / (i * 2)
+        uc = SIZE / uc_bw
+        data.append(["UC th", SIZE, i, uc, 0])
+                                                                       
+        # Multicast: +1.
+        # Unicast: divided by 2.
+        mc_bw = MAX_MC / (i + 1)
+        mc = SIZE / mc_bw
+        data.append(["MC th", SIZE, i, mc, 0])
+
+        # Unicast adjusted.
+        # uc_bw = (MAX_UC - i * 0.1) / (i * 2)
+        # uc = SIZE / uc_bw
+        # data.append(["UC th adj", SIZE, i, uc, 0])
+
+        # Multicast adjusted.
+        mc_bw = (MAX_MC) / (i * 1.1 + 1)
+        mc = SIZE / mc_bw
+        data.append(["MC th adj", SIZE, i, mc, 0])
+
+    df = pd.DataFrame(data, columns=["Proto", "Size", "Nb", "RCT", "Delay"])
+    sns.lineplot(data=df, hue=df[['Proto', 'Delay']].apply(tuple, axis=1), x="Nb", y="RCT", ax=ax, palette=colors[3:])
+
+    ax.set_xlabel("Number of receivers")
+    ax.set_ylabel("RCT [ms]")
     ax.grid(True)
     ax.set_axisbelow(True)
-    
-    plt.savefig("wifi.pdf")
+    ax.set_xticks(list(range(1, 5)))
+    plt.savefig("rct.pdf", bbox_inches="tight")
 
+
+def plot_throughput_source_cum(root, stop_at=60, unicast=False):
+    file_labels = [("MC", "mc"), (r"UC S$\rightarrow$R", "uc-down"), (r"UC R$\rightarrow$S", "uc-up")]
+    
+    res = list()
+    for subdir in os.listdir(root):
+        if not subdir.startswith(f"res-{unicast}"): continue
+        nb_recv = subdir.split("-")[3]
+        for label, file_ext in file_labels:
+            filepath = os.path.join(root, subdir, f"source.pcap-{file_ext}.txt")
+            tmp = parse_tshark(filepath, label, nb_recv, stop_at) 
+
+            # Compute the average bandwidth by receiver.
+            tmp = [(name, i, bw / (int(nb_recv) if unicast or label != "MC" else 1), nb_recv) for (name, i, bw, nb_recv) in tmp]
+
+            res += tmp
+    
+    fig, ax = plt.subplots()
+
+    df = pd.DataFrame(res, columns=["Path", "Time", "Bw", "Nb Recv"])
+    df = df[df["Bw"] > 0]
+    colors = sns.color_palette("colorblind")
+
+    # Do a broken axis.
+    # See my previous code: https://forge.uclouvain.be/inl/multicast-quic/flexicast-experiments/-/blob/http3/plots/plot.py?ref_type=heads.
+    # Break the yaxis of the first plot to have more visibility.
+    divider = make_axes_locatable(ax)
+    ax2 = divider.new_vertical(size="100%", pad=0.1)
+    fig.add_axes(ax2)
+
+    # From https://matplotlib.org/examples/pylab_examples/broken_axis.html
+    d = .015  # how big to make the diagonal lines in axes coordinates
+    # arguments to pass to plot, just so we don't keep repeating them
+    kwargs = dict(transform=ax2.transAxes, color='k', clip_on=False)
+    ax2.plot((-d, +d), (-d, +d), **kwargs)        # top-left diagonal
+    ax2.plot((1 - d, 1 + d), (-d, +d), **kwargs)  # top-right diagonal
+
+    kwargs.update(transform=ax.transAxes)  # switch to the bottom axes
+    ax.plot((-d, +d), (1 - d, 1 + d), **kwargs)  # bottom-left diagonal
+    ax.plot((1 - d, 1 + d), (1 - d, 1 + d), **kwargs)  # bottom-right diagonal
+
+    ax.spines['top'].set_visible(False)
+    ax2.tick_params(bottom=False, labelbottom=False)
+    ax2.spines['bottom'].set_visible(False)
+
+    # Filter out data.
+    if unicast:
+        colors = COLORS_SEQUENTIAL_3[1:]
+    else:
+        colors = COLORS_SEQUENTIAL_3
+    sns.boxplot(data=df, x="Nb Recv", y="Bw", hue="Path", order=list(range(1, 5)), ax=ax, showfliers=False, palette=colors, legend=None)
+    sns.boxplot(data=df, x="Nb Recv", y="Bw", hue="Path", order=list(range(1, 5)), ax=ax2, showfliers=False, palette=colors)
+
+    ax2.set_ylim((5, 30))
+    ax.set_ylim((0, 0.5))
+
+    ax.grid()
+    ax2.grid()
+    ax2.set_ylabel("")
+    ax.set_axisbelow(True)
+    ax.set_ylabel("Throughput/Recv [Mbps]")
+    ax.yaxis.set_label_coords(-0.07,1.02)
+    ax.set_xlabel("Number of receivers")
+
+    # Legend.
+    handles, labels = ax.get_legend_handles_labels()
+    handles2, labels2 = ax2.get_legend_handles_labels()
+    legend = ax2.legend(handles2 + handles, labels2 + labels, fancybox=True, handletextpad=0.2, columnspacing=0.5, bbox_to_anchor=(0.29, 1.0), ncol=3)
+    frame = legend.get_frame()
+    frame.set_alpha(0.75)
+    frame.set_color('white')
+    frame.set_edgecolor('black')
+    frame.set_boxstyle('Square', pad=0.1)
+
+    
+    plt.savefig(f"throughput-{unicast}.pdf", bbox_inches="tight")
 
 
 if __name__ == "__main__":
-    directory = "initial_results"
+    df = read_directories(root=".", parse_qlog=3)
+    # print(df)
+    latexify(fig_height=FIG_HEIGHT, nb_subplots_line=1, columns=2)
+    plot_duration(df)
 
-    plot_wifi_perf(directory)
+    # plot_throughput_source("res-False-20000000-4-0", 4, stop_at=28)
+    # plot_throughput_source_cum(".")
+    # plot_throughput_source_cum(".", unicast=True)
