@@ -1,0 +1,9 @@
+[default]
+address = "130.104.229.15"
+port = 80
+
+[default.limits]
+form = "64 kB"
+json = "1 MiB"
+msgpack = "2 MiB"
+file = "200 MiB"
