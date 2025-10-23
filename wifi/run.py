@@ -43,7 +43,7 @@ def ssh_cmd(host, cmd, wait=False):
     os.system(full_cmd)
 
 
-def single_run(source: Node, receivers: List[Node], unicast: bool, size: int, nb_recv: int, timer: int):
+def single_run(source: Node, receivers: List[Node], unicast: bool, size: int, nb_recv: int, timer: int, repeat_id: int):
     # Remove the file.
     for i in range(nb_recv):
         ssh_cmd(receivers[i].ssh_name, "rm data.data &> /dev/null")
@@ -103,7 +103,7 @@ def single_run(source: Node, receivers: List[Node], unicast: bool, size: int, nb
     ssh_cmd(source.ssh_name, "sudo pkill tcpdump")
 
     # Get the sqlog output.
-    dirname = f"res-{unicast}-{size}-{nb_recv}-{timer}"
+    dirname = f"res-{unicast}-{size}-{nb_recv}-{timer}-{repeat_id}"
     os.system(f"rm -rf {dirname}")
     os.makedirs(dirname, exist_ok=True)
     for i in range(nb_recv):
@@ -146,11 +146,12 @@ if __name__ == "__main__":
 
     source, receivers = read_config(args.config)
     # single_run(source, receivers, True, 100000000, 5)
-    for i in range(1, 4):
-        for unicast in [False]:
-            if unicast: d = 0
-            else: d = 0
-            single_run(source, receivers, unicast, 20000000, i, d)
+    for i in range(1, 5):
+        for unicast in [False, True]:
+            for repeat_id in range(3):
+                if unicast: d = 0
+                else: d = 0
+                single_run(source, receivers, unicast, 20000000, i, d, repeat_id=repeat_id)
             time.sleep(10)
     #time.sleep(10)
     #single_run(source, receivers, False, 100000000, 2)

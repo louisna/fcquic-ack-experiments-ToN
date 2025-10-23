@@ -22,6 +22,7 @@ def read_directories(root, prefix="res-", parse_qlog=False):
         size = int(tab[2])
         nb_recv = int(tab[3])
         delay = int(tab[4])
+        repeat = int(tab[5])
 
         if parse_qlog == 1:
             # Use blazingqlog to get the time of fin.
@@ -35,7 +36,7 @@ def read_directories(root, prefix="res-", parse_qlog=False):
                 try:
                     with open(os.path.join(root, d, filename)) as fd:
                         csv_data = [i for i in csv.reader(fd)]
-                        data.append([unicast, size, nb_recv, float(csv_data[-1][0]), delay])
+                        data.append([unicast, size, nb_recv, float(csv_data[-1][0]), delay, repeat])
                 except Exception as e:
                     print(f"Impossible to get the fin of file {filename}")
             elif parse_qlog >= 2:
@@ -50,7 +51,7 @@ def read_directories(root, prefix="res-", parse_qlog=False):
                             # Last line should be the last join.
                             end = int(data_lines[-2].split(" ")[-1])
                             time_spend = (end - start)  # Already is millis.
-                            data.append([unicast, size, nb_recv, time_spend, delay])
+                            data.append([unicast, size, nb_recv, time_spend, delay, repeat])
                             print(time_spend)
                     except Exception as e:
                         print(f"Cannot parse 3 filename: {filename}")
@@ -66,7 +67,7 @@ def read_directories(root, prefix="res-", parse_qlog=False):
                                     else:
                                         # time_spend = float(tab[7][:-1])  # This including overhead
                                         time_spend = float(tab[-1])
-                                    data.append([unicast, size, nb_recv, time_spend, delay])
+                                    data.append([unicast, size, nb_recv, time_spend, delay, repeat])
                                     break
 
                     except Exception as e:
@@ -75,10 +76,10 @@ def read_directories(root, prefix="res-", parse_qlog=False):
                 with open(os.path.join(root, d, filename)) as fd:
                     line = fd.read().split("\n")[-2]
                     time_spend = float(line.split(",")[0].split(":")[1])
-                    data.append([unicast, size, nb_recv, time_spend, delay])
+                    data.append([unicast, size, nb_recv, time_spend, delay, repeat])
         
 
-    df = pd.DataFrame(data, columns=["Proto", "Size", "Nb", "RCT", "Delay"])
+    df = pd.DataFrame(data, columns=["Proto", "Size", "Nb", "RCT", "Delay", "Repeat"])
 
     return df
 
@@ -125,18 +126,15 @@ def plot_throughput_source(directory, nb_recv, stop_at=60):
 def plot_duration(df: pd.DataFrame):
     colors = sns.color_palette("colorblind")
     
-    fig, ax = plt.subplots()
-
-    idx = df.groupby(["Proto", "Delay", "Nb", "Size"])["RCT"].transform(max) == df["RCT"]
-
-    sns.lineplot(data=df[idx], hue=df[['Proto', 'Delay']].apply(tuple, axis=1), x="Nb", y="RCT", ax=ax, palette=colors)
+    fig, (ax, ax2) = plt.subplots(1, 2)
+    fig.tight_layout()
 
     # Plot theoretical values.
     MAX_UC = 25 * 2
     MAX_MC = 25 * 2
-    SIZE = 160 * 1000
+    SIZE = 160
     data = list()
-    for i in range(1, 5):
+    for i in range(1, 81):
         # Unicast: divided by 2.
         uc_bw = MAX_UC / (i * 2)
         uc = SIZE / uc_bw
@@ -154,18 +152,45 @@ def plot_duration(df: pd.DataFrame):
         # data.append(["UC th adj", SIZE, i, uc, 0])
 
         # Multicast adjusted.
-        mc_bw = (MAX_MC) / (i * 1.1 + 1)
+        mc_bw = (MAX_MC) / ((i - 1) * 0.14 + i + 1)
         mc = SIZE / mc_bw
         data.append(["MC th adj", SIZE, i, mc, 0])
+    idx = df.groupby(["Proto", "Delay", "Nb", "Size", "Repeat"])["RCT"].transform(max) == df["RCT"]
 
-    df = pd.DataFrame(data, columns=["Proto", "Size", "Nb", "RCT", "Delay"])
-    sns.lineplot(data=df, hue=df[['Proto', 'Delay']].apply(tuple, axis=1), x="Nb", y="RCT", ax=ax, palette=colors[3:])
+    df["RCT"] /= 1000
+    sns.lineplot(data=df[idx], hue="Proto", x="Nb", y="RCT", ax=ax, palette=colors, style="Proto", markers=True, markersize=MARKERSIZE, legend=None, linewidth=LINEWIDTH, errorbar=None)
+
+    dfth = pd.DataFrame(data, columns=["Proto", "Size", "Nb", "RCT", "Delay"])
+
+    # On the first axis, only plot for the first 4 receivers.
+    sns.lineplot(data=dfth[dfth["Nb"] < 5], hue="Proto", x="Nb", y="RCT", ax=ax, palette=colors[3:], style="Proto", legend=None, linewidth=LINEWIDTH)
+
+    # On the second axis, we plot the large-scale view.
+    sns.lineplot(data=dfth, hue="Proto", x="Nb", y="RCT", ax=ax2, palette=colors[3:], style="Proto", legend=None, linewidth=LINEWIDTH)
+
+    # Repeat the plot so that the "real" values is shown on top.
+    sns.lineplot(data=df[idx], hue="Proto", x="Nb", y="RCT", ax=ax, palette=colors, style="Proto", markers=True, markersize=MARKERSIZE, legend=None, linewidth=LINEWIDTH)
 
     ax.set_xlabel("Number of receivers")
-    ax.set_ylabel("RCT [ms]")
+    ax.set_ylabel("RCT [s]")
     ax.grid(True)
     ax.set_axisbelow(True)
     ax.set_xticks(list(range(1, 5)))
+
+    ax2.set_xlabel("Number of receivers")
+    ax2.set_ylabel("RCT [s]")
+    ax2.grid(True)
+    ax2.set_axisbelow(True)
+    ax2.set_xticks([1] + list(range(10, 81, 10)))
+
+    labels = ["QUIC", "FCQUIC", r"UC$_{th}$", "_", r"MC2UC$_{th}$", "_", r"MC2UC$_{th, adj}$"]
+    legend = fig.legend(ncols=5, fancybox=True, handletextpad=0.2, ncol=1, columnspacing=0.5, labels=labels, bbox_to_anchor=(0.955, 1.08))
+    frame = legend.get_frame()
+    frame.set_alpha(1)
+    frame.set_color('white')
+    frame.set_edgecolor('black')
+    frame.set_boxstyle('Square', pad=0.1)
+
     plt.savefig("rct.pdf", bbox_inches="tight")
 
 
@@ -253,5 +278,5 @@ if __name__ == "__main__":
     plot_duration(df)
 
     # plot_throughput_source("res-False-20000000-4-0", 4, stop_at=28)
-    # plot_throughput_source_cum(".")
-    # plot_throughput_source_cum(".", unicast=True)
+    plot_throughput_source_cum(".")
+    plot_throughput_source_cum(".", unicast=True)
