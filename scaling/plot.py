@@ -44,6 +44,29 @@ def plot_throughput(args):
     plt.savefig("test.pdf", bbox_inches="tight")
 
 
+def read_csv_single(filename, filter_columns):
+    data = pd.read_csv(filename)
+    if len(filter_columns) == 0:
+        return data
+    else:
+        for (filter_col_key, filter_col_val) in filter_columns:
+            data = data[data[filter_col_key] == filter_col_val]
+        return data
+
+
+def plot_rct_cdf():
+    data_uc = read_csv_single("res-20-11-quic-time.csv", filter_columns=[("PROTO", "QUIC"), ("NB_CLIENTS", 20)])
+    data_uc["PROTO"] = "QUIC"
+
+    data_fc = read_csv_single("res-21-11-fcquic-time.csv", filter_columns=[])
+    data_fc["PROTO"] = "FCQUIC"
+    
+    df = pd.concat([data_uc, data_fc])
+
+    fig, ax = plt.subplots()
+
+    # sns.ecdfplot(df, x=)
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
