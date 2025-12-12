@@ -3,6 +3,7 @@ import seaborn as sns
 from utils import *
 import os
 import matplotlib.pyplot as plt
+import matplotlib.ticker as mticker
 
 
 def get_directories(root):
@@ -88,6 +89,9 @@ def plot_business_idle(dir_labels):
 def plot_busy_idle_compare(dir_labels):
     fig, axs = plt.subplots(3, 1, sharex=True)
 
+    for ax in axs:
+        put_shade(ax, xs=[0.5 + i for i in range(5)])
+
     res_busy = list()
     res_idle = list()
     res_idle_leaf = list()
@@ -105,13 +109,15 @@ def plot_busy_idle_compare(dir_labels):
     df_idle_leaf["Idle"] *= 100
 
     colors = sns.color_palette("colorblind")
-    sns.boxplot(data=df_busy, ax=axs[0], x="Nbcontrollers", y="Business", hue="Timer", legend=False, palette=COLORS_SEQUENTIAL_3[1:], linewidth=1.5, showfliers=False)
-    sns.boxplot(data=df_idle, ax=axs[1], x="Nbcontrollers", y="Idle", hue="Timer", palette=COLORS_SEQUENTIAL_3[1:], linewidth=1.5, showfliers=False, legend=False)
-    sns.boxplot(data=df_idle_leaf, ax=axs[2], x="Nbcontrollers", y="Idle", hue="Timer", palette=COLORS_SEQUENTIAL_3[1:], linewidth=1.5, showfliers=False, legend=False)
+    sns.violinplot(data=df_busy, ax=axs[0], x="Nbcontrollers", y="Business", hue="Timer", legend=False, palette=colors[2:], fill=False, density_norm="width", cut=0)
+    sns.violinplot(data=df_idle, ax=axs[1], x="Nbcontrollers", y="Idle", hue="Timer", palette=colors[2:], legend=False, fill=False, density_norm="width", cut=0)
+    a = sns.violinplot(data=df_idle_leaf, ax=axs[2], x="Nbcontrollers", y="Idle", hue="Timer", palette=colors[2:], legend="auto", fill=False, density_norm="width", cut=0)
 
-    labels = labels = ["FCQUIC"] + ["_"] * (7 * 4 + 7) + ["FCQUIC + 10ms timer"]
-    handles, _ = axs[0].get_legend_handles_labels()
-    legend = fig.legend(handles, ncols=2, fancybox=True, handletextpad=0.2, columnspacing=0.5, labels=labels, bbox_to_anchor=(0.8, 1.03))
+    h, l = a.get_legend_handles_labels()
+    a.legend_.remove()
+
+    labels = ["FCQUIC", r"FCQUIC$_{10}$"]
+    legend = fig.legend(handles=h, ncols=2, fancybox=True, handletextpad=0.2, columnspacing=0.5, labels=labels, bbox_to_anchor=(0.8, 1.03))
     frame = legend.get_frame()
     frame.set_alpha(1)
     frame.set_color('white')
@@ -124,11 +130,12 @@ def plot_busy_idle_compare(dir_labels):
     
     axs[2].set_ylabel("")
     axs[0].set_ylabel("")
-    axs[1].set_ylabel("Business [\%]")
+    axs[1].set_ylabel("Workload [\%]")
     axs[2].set_xlabel("Number of leaf controllers")
 
     axs[1].set_title("Root controller", fontsize=12)
     axs[2].set_title("Leaf controllers", fontsize=12)
+    axs[0].set_ylim((-3, 103))
 
     plt.subplots_adjust(hspace=0.3)
 
@@ -144,6 +151,9 @@ def plot_busy_idle_compare(dir_labels):
 def plot_busy_idle_compare_by_recv(dir_labels):
     fig, axs = plt.subplots(3, 1, sharex=True)
 
+    for ax in axs:
+        put_shade(ax, xs=[0.5 + i for i in range(10)])
+
     res_busy = list()
     res_idle = list()
     res_idle_leaf = list()
@@ -156,7 +166,7 @@ def plot_busy_idle_compare_by_recv(dir_labels):
     df_idle = pd.DataFrame(res_idle, columns=["Nbcontrollers", "Timer", "NbRecv", "Idle"])
     df_idle_leaf = pd.DataFrame(res_idle_leaf, columns=["Nbcontrollers", "Timer", "NbRecv", "Idle"])
 
-    df_busy["Business"] = df_busy["Business"]
+    df_busy["Business"] = df_busy["Business"] / 10 * 100
     df_idle["Idle"] *= 100
     df_idle_leaf["Idle"] *= 100
 
@@ -164,13 +174,13 @@ def plot_busy_idle_compare_by_recv(dir_labels):
         df["NbRecv"] *= 4
 
     colors = sns.color_palette("colorblind")
-    sns.boxplot(data=df_busy, ax=axs[0], x="NbRecv", y="Business", hue="Timer", legend=False, showfliers=False, order=sorted(list(df_busy["NbRecv"])), palette=COLORS_SEQUENTIAL_3[1:], linewidth=1.5)
-    sns.boxplot(data=df_idle, ax=axs[1], x="NbRecv", y="Idle", hue="Timer", showfliers=False, legend=False, palette=COLORS_SEQUENTIAL_3[1:], linewidth=1.5)
-    sns.boxplot(data=df_idle_leaf, ax=axs[2], x="NbRecv", y="Idle", hue="Timer", showfliers=False, palette=COLORS_SEQUENTIAL_3[1:], linewidth=1.5, legend=False)
-
-    labels = labels = ["FCQUIC"] + ["_"] * (7 * 4 + 7) + ["FCQUIC + 10ms timer"]
-    handles, _ = axs[0].get_legend_handles_labels()
-    legend = fig.legend(handles, ncols=2, fancybox=True, handletextpad=0.2, columnspacing=0.5, labels=labels, bbox_to_anchor=(0.8, 1.03))
+    sns.violinplot(data=df_busy, ax=axs[0], x="NbRecv", y="Business", hue="Timer", legend=False, palette=colors[2:], fill=False, density_norm="width", cut=0)
+    sns.violinplot(data=df_idle, ax=axs[1], x="NbRecv", y="Idle", hue="Timer", legend=False, palette=colors[2:], fill=False, density_norm="width", cut=0)
+    a = sns.violinplot(data=df_idle_leaf, ax=axs[2], x="NbRecv", y="Idle", hue="Timer", palette=colors[2:], fill=False, density_norm="width", cut=0, legend="auto")
+    labels = ["FCQUIC"] + [r"FCQUIC$_{10}$"]
+    h, l = a.get_legend_handles_labels()
+    a.legend_.remove()
+    legend = fig.legend(handles=h, ncols=2, fancybox=True, handletextpad=0.2, columnspacing=0.5, labels=labels, bbox_to_anchor=(0.8, 1.03))
     frame = legend.get_frame()
     frame.set_alpha(1)
     frame.set_color('white')
@@ -182,20 +192,88 @@ def plot_busy_idle_compare_by_recv(dir_labels):
     
     axs[2].set_ylabel("")
     axs[0].set_ylabel("")
-    axs[1].set_ylabel("Business [\%]")
+    axs[1].set_ylabel("Workload [\%]")
     axs[2].set_xlabel("Number of receivers")
 
     axs[1].set_title("Root controller", fontsize=12)
     axs[2].set_title("Leaf controllers", fontsize=12)
 
     # axs[1].set_ylim((-0.01, 0.2))
-    # axs[0].set_ylim((-1, 20))
+    axs[0].set_ylim((-3, 103))
+    # axs[0].set_yticks([0.1, 1, 10])
+    # axs[0].yaxis.set_major_formatter(mticker.ScalarFormatter())
     # axs[0].set_xlabel("Busy [%]")
     # axs[1].set_xlabel("Idle [s]")
 
     plt.subplots_adjust(hspace=0.3)
 
     plt.savefig("busy_idle_nb_recv.pdf", bbox_inches="tight")
+
+
+def plot_busy_idle_itd(dir_labels):
+    fig, axs = plt.subplots(4, 1, sharex=True)
+
+    for ax in axs:
+        put_shade(ax, xs=[0.5 + i for i in range(10)])
+
+    res_busy = list()
+    res_idle = list()
+    res_idle_leaf = list()
+    res_idle_itd = list()
+    for nb_ctl, timer, nb_recv, subdir in dir_labels:
+        res_busy += get_busy(subdir, nb_ctl, timer, nb_recv)
+        res_idle += get_busy_task(subdir, nb_ctl, timer, nb_recv)
+        for i in range(nb_ctl):
+            res_idle_leaf += get_busy_task(subdir, nb_ctl, timer, nb_recv, filename=f"tokio_controller_leaf_{i}.log")
+            if i == nb_ctl - 1: continue
+            res_idle_itd += get_busy_task(subdir, nb_ctl, timer, nb_recv, filename=f"tokio_controller_itd_{i}.log")
+    df_busy = pd.DataFrame(res_busy, columns=["Nbcontrollers", "Timer", "NbRecv", "Business"])
+    df_idle = pd.DataFrame(res_idle, columns=["Nbcontrollers", "Timer", "NbRecv", "Idle"])
+    df_idle_leaf = pd.DataFrame(res_idle_leaf, columns=["Nbcontrollers", "Timer", "NbRecv", "Idle"])
+    df_idle_itd = pd.DataFrame(res_idle_itd, columns=["Nbcontrollers", "Timer", "NbRecv", "Idle"])
+
+    df_busy["Business"] = df_busy["Business"] / 24 * 100
+    df_idle["Idle"] *= 100
+    df_idle_leaf["Idle"] *= 100
+    df_idle_itd["Idle"] *= 100
+
+    colors = sns.color_palette("colorblind")
+    sns.violinplot(data=df_busy, ax=axs[0], x="Nbcontrollers", y="Business", legend=False, palette=colors, fill=False, density_norm="width", cut=0)
+    sns.violinplot(data=df_idle, ax=axs[1], x="Nbcontrollers", y="Idle", palette=colors, legend=False, fill=False, density_norm="width", cut=0)
+    sns.violinplot(data=df_idle_leaf, ax=axs[2], x="Nbcontrollers", y="Idle", palette=colors, legend=False, fill=False, density_norm="width", cut=0)
+    sns.violinplot(data=df_idle_itd, ax=axs[3], x="Nbcontrollers", y="Idle", palette=colors, legend=False, fill=False, density_norm="width", cut=0)
+
+    labels = labels = ["FCQUIC"] + ["_"] * (7 * 4 + 7) + [r"FCQUIC$_{10}$"]
+    handles, _ = axs[0].get_legend_handles_labels()
+    legend = fig.legend(handles, ncols=2, fancybox=True, handletextpad=0.2, columnspacing=0.5, labels=labels, bbox_to_anchor=(0.8, 1.03))
+    frame = legend.get_frame()
+    frame.set_alpha(1)
+    frame.set_color('white')
+    frame.set_edgecolor('black')
+    frame.set_boxstyle('Square', pad=0.1)
+
+    for ax in axs:
+        # ax.set_yscale("log")
+        ax.grid(True)
+    
+    axs[2].set_ylabel("")
+    axs[0].set_ylabel("")
+    axs[1].set_ylabel("Workload [\%]")
+    axs[2].set_xlabel("Number of leaf controllers")
+
+    axs[1].set_title("Root controller", fontsize=12)
+    axs[2].set_title("Leaf controllers", fontsize=12)
+    axs[0].set_ylim((-3, 103))
+
+    plt.subplots_adjust(hspace=0.3)
+
+    # axs[1].set_ylabel("")
+    # axs[1].set_ylim((-0.01, 0.2))
+    # axs[0].set_ylim((-1, 20))
+    # axs[0].set_xlabel("Busy [%]")
+    # axs[1].set_xlabel("Idle [s]")
+
+    plt.savefig("workload-itd.pdf", bbox_inches="tight")
 
 
 if __name__ == "__main__":
@@ -207,3 +285,6 @@ if __name__ == "__main__":
 
     dir_labels = get_directories("../scaling/tokio_tracing/by_recv")
     plot_busy_idle_compare_by_recv(dir_labels)
+
+    # dir_labels = get_directories("../scaling/tokio_tracing/by_nb_itd")
+    # plot_busy_idle_itd(dir_labels)

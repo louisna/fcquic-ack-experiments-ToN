@@ -11,3 +11,5 @@ deployment/utils/*.lock
 **/*.log
 venv/
 shared/
+
+**/*.node
