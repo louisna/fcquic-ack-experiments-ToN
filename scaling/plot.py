@@ -147,7 +147,8 @@ def plot_rct_cdf():
     ax.set_axisbelow(True)
     ax.set_xlabel("Number of receivers")
     ax.set_ylabel("Goodput [Mbps]")
-    ax.set_ylim((-1, 1010))
+    ax.set_ylim((-1, 1050))
+    ax.set_yticks([0, 100, 300, 500, 1000])
 
     labels = ["QUIC", "NORM", "FCQUIC", r"FCQUIC$_{10}$"]
     legend = fig.legend(handles=h, ncols=4, fancybox=True, handletextpad=0.2, columnspacing=0.5, labels=labels, bbox_to_anchor=(0.91, 1.12))  # , bbox_to_anchor=(1, 1.05)
@@ -156,6 +157,17 @@ def plot_rct_cdf():
     frame.set_color('white')
     frame.set_edgecolor('black')
     frame.set_boxstyle('Square', pad=0.1)
+
+    data_uc = data_uc[data_uc["RCT"].notnull()]
+    data_uc["RCT"] /= 1000
+    data_uc["EBW"] = 1000 * 8 / data_uc["RCT"]
+    max_80 = data_uc[data_uc["NB_CLIENTS"] == 1]["EBW"].max()
+    max_6 = data_uc[data_uc["NB_CLIENTS"] == 2]["EBW"].max()
+    palette = sns.color_palette("colorblind")
+    shift = 20
+    arrowprops = dict(arrowstyle='->', color=palette[0])
+    ax.annotate(rf"Max$ ={max_80:10.2f}$ Mbps", (-0.23, 900), (2.2, 900 - shift), arrowprops=arrowprops, color=palette[0])
+    ax.annotate(rf"Max$ ={max_6:10.2f}$ Mbps", (1-0.23, 750), (3.2, 750 - shift), arrowprops=arrowprops, color=palette[0])
 
     plt.savefig("ebw.pdf", bbox_inches="tight")
 
@@ -358,6 +370,17 @@ def plot_ebw_by_poisson():
     ax.set_xlabel(r"Average number of receivers per second ($\lambda$)")
     ax.set_ylabel("Goodput [Mbps]")
     ax.set_ylim((-1, 500))
+
+    data_uc = data_uc[data_uc["RCT"].notnull()]
+    data_uc["RCT"] /= 1000
+    data_uc["EBW"] = 1000 * 8 / data_uc["RCT"]
+    max_value = data_uc[data_uc["POISSON"] == 1]["EBW"].max()
+
+    palette = sns.color_palette("colorblind")
+    shift = 20
+    arrowprops = dict(arrowstyle='->', color=palette[0])
+    ax.annotate("Max=\n" + rf"${int(max_value)}$" + " Mbps", (-0.2, 150), (-0.45, 10), color=palette[0])
+    ax.annotate("", (-0.15, 460), (0.35, 50), arrowprops=arrowprops)
 
     legend = fig.legend(handles=h, ncols=4, fancybox=True, handletextpad=0.2, columnspacing=0.5, labels=labels, bbox_to_anchor=(0.9, 0.88))  # , bbox_to_anchor=(1, 1.05)
     frame = legend.get_frame()
@@ -936,13 +959,13 @@ def plot_loss_related():
 
 
 if __name__ == "__main__":
-    # plot_rct_cdf()
+    plot_rct_cdf()
     # plot_throughput()
     # plot_ebw_by_poisson()
     # plot_nb_ctl()
     # plot_smoothed_rtt_nb_ctl()
     # plot_by_loss()
     # plot_throughput_line()
-    plot_by_block()
+    # plot_by_block()
     # plot_violin_description()
     # plot_loss_related()

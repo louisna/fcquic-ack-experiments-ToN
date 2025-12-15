@@ -3,7 +3,6 @@ __pycache__
 **/*.pdf
 res-*/
 test*/
-**/*.csv
 **/*.png
 deployment/utils/target/
 deployment/utils/*.lock
