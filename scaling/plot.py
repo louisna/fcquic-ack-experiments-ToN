@@ -41,33 +41,44 @@ def parse_norm_results(root, by_lambda=False, by_nb_lossy=False):
             # if nb_recv == 15:
             #     data = data[5:]
             start = None
+            first_start = None
             for line in data:
                 if not line.startswith("Proto Info"): continue
                 tab = line.split(" ")
                 if len(tab) < 5: continue
+
+                # Also consider the first start we see.
+                if tab[3].startswith("time>"):
+                    date = datetime.strptime(tab[3].split(">")[1], "%H:%M:%S.%f")    
+                    if first_start is None:
+                        first_start = date
+
                 if not ((tab[3] == "start" and tab[4] == "rx") or (tab[3] == "completed" and tab[4] == "rx")):
                     continue
                 date = datetime.strptime(tab[2], "%H:%M:%S.%f")
+                if first_start is None:
+                    first_start = date
 
                 if tab[3] == "start":
                     start = date
                 else:
                     if start is None: continue
                     rct = (date - start).total_seconds() * 1000
+                    rct_first_start = (date - first_start).total_seconds() * 1000
                     if by_lambda:
-                        res.append((nb_recv, lambda_val, rct))
+                        res.append((nb_recv, lambda_val, rct, rct_first_start))
                     elif by_nb_lossy:
-                        res.append((nb_recv, nb_lossy_val, rct))
+                        res.append((nb_recv, nb_lossy_val, rct, rct_first_start))
                     else:
-                        res.append((nb_recv, rct))
+                        res.append((nb_recv, rct, rct_first_start))
                     break
     
     if by_lambda:
-        columns = ["NB_CLIENTS", "POISSON", "RCT"]
+        columns = ["NB_CLIENTS", "POISSON", "RCT", "RCT-TOTAL"]
     elif by_nb_lossy:
-        columns = ["NB_CLIENTS", "NB_IMPACTED_LOSS", "RCT"]
+        columns = ["NB_CLIENTS", "NB_IMPACTED_LOSS", "RCT", "RCT-TOTAL"]
     else:
-        columns = ["NB_CLIENTS", "RCT"]
+        columns = ["NB_CLIENTS", "RCT", "RCT-TOTAL"]
     return pd.DataFrame(res, columns=columns)
                     
 
@@ -85,6 +96,9 @@ def plot_rct_cdf():
     data_norm = parse_norm_results("norm_result")
     data_norm["PROTO"] = "NORM"
     data_norm = data_norm[data_norm["NB_CLIENTS"] < 20]
+    data_norm_2 = data_norm.copy()
+    data_norm_2["RCT"] = data_norm["RCT-TOTAL"]
+    data_norm_2["PROTO"] = "NORM-REAL"
 
     data_norm_80 = parse_norm_results("norm_result_4", by_lambda=True)
     data_norm_80["PROTO"] = "NORM"
@@ -97,6 +111,10 @@ def plot_rct_cdf():
     data_norm_80.loc[data_norm_80['NB_CLIENTS'] == 15, 'NB_CLIENTS'] = 20
     data_norm_80.loc[data_norm_80['NB_CLIENTS'] == 17, 'NB_CLIENTS'] = 15
     data_norm_80["NB_CLIENTS"] = data_norm_80["NB_CLIENTS"] * 4 / 3
+
+    data_norm_80_2 = data_norm_80.copy()
+    data_norm_80_2["RCT"] = data_norm_80_2["RCT-TOTAL"]
+    data_norm_80_2["PROTO"] = "NORM-REAL"
 
     data_norm_sync = parse_norm_results("norm_result_sync")
     data_norm_sync["PROTO"] = "NORM-SYNC"
@@ -114,8 +132,11 @@ def plot_rct_cdf():
     data_80_recv_1 = data_80_recv[data_80_recv["PROTO"] == "FCQUIC-10"]
     data_80_recv_2 = data_80_recv[data_80_recv["PROTO"] == "QUIC"]
 
-    data_80_recv_fcquic = read_csv_single("res-08-12-test-fcquic-80.csv", filter_columns=[])
-    data_80_recv_fcquic["PROTO"] = "FCQUIC"
+    data_80_recv_fcquic = read_csv_single("res-08-12-test-fcquic-80-2.csv", filter_columns=[])
+    data_80_recv_fcquic = data_80_recv_fcquic[data_80_recv_fcquic["NB_CLIENTS"] == 20]
+    data_80_recv_fcquic.loc[data_80_recv_fcquic['TIMER'] == 10, 'PROTO'] = "FCQUIC-10"
+    data_80_recv_fcquic.loc[data_80_recv_fcquic['TIMER'] == 0, 'PROTO'] = "FCQUIC"
+    # data_80_recv_fcquic["PROTO"] = "FCQUIC"
     data_80_recv_fcquic["NB_CLIENTS"] *= 4 / 3
 
     data_80_recv_sync = read_csv_single("res-28-11-proto-80-recv-sync.csv", filter_columns=[])
@@ -127,18 +148,20 @@ def plot_rct_cdf():
     data_fcquic_sync_1 = read_csv_single("res-10-12-test-fcquic-sync-1.csv", filter_columns=[("PROTO", "FCQUIC")])
     data_fcquic_sync_1["PROTO"] = "FCQUIC-SYNC"
     
-    df = pd.concat([data_uc, data_norm, data_fc, data_fc_10, data_80_recv_1, data_80_recv_2, data_norm_80, data_80_recv_fcquic])
+    df = pd.concat([data_uc, data_norm, data_fc, data_fc_10, data_80_recv_2, data_norm_80, data_80_recv_fcquic, data_norm_2, data_norm_80_2])
     df = df[df["RCT"].notnull()]
     df["RCT"] /= 1000
     df["EBW"] = 1000 * 8 / df["RCT"]
     df["NB_CLIENTS"] *= 3
 
-    latexify(fig_height=FIG_HEIGHT * 0.67, nb_subplots_line=2, columns=1)
+    latexify(fig_height=FIG_HEIGHT, nb_subplots_line=2, columns=1)
     fig, ax = plt.subplots()
 
     put_shade(ax, xs = [0.5 + i for i in range(7)])
 
-    a = sns.violinplot(df, x="NB_CLIENTS", y="EBW", hue="PROTO", ax=ax, density_norm="width", legend="auto", fill=False, palette=sns.color_palette("colorblind"), hue_order=["QUIC", "NORM", "FCQUIC", "FCQUIC-10"], cut=0)
+    palette = sns.color_palette("colorblind")
+    palette = [palette[0], palette[1], palette[2], palette[3], "black"]
+    a = sns.violinplot(df, x="NB_CLIENTS", y="EBW", hue="PROTO", ax=ax, density_norm="width", legend="auto", fill=False, palette=palette, hue_order=["QUIC", "NORM", "FCQUIC", "FCQUIC-10", "NORM-REAL"], cut=0)
     # a = sns.lineplot(df, x="NB_CLIENTS", y="RCT", hue="PROTO", ax=ax, legend="auto", color=sns.color_palette("colorblind"), style="PROTO", markers=True, markersize=MARKERSIZE, linewidth=LINEWIDTH)
     h, l = a.get_legend_handles_labels()
     a.legend_.remove()
@@ -148,10 +171,11 @@ def plot_rct_cdf():
     ax.set_xlabel("Number of receivers")
     ax.set_ylabel("Goodput [Mbps]")
     ax.set_ylim((-1, 1050))
-    ax.set_yticks([0, 100, 300, 500, 1000])
+    # ax.set_yticks([0, 100, 300, 500, 1000])
+    ax.set_yticks([i * 100 for i in range(11)])
 
-    labels = ["QUIC", "NORM", "FCQUIC", r"FCQUIC$_{10}$"]
-    legend = fig.legend(handles=h, ncols=4, fancybox=True, handletextpad=0.2, columnspacing=0.5, labels=labels, bbox_to_anchor=(0.91, 1.12))  # , bbox_to_anchor=(1, 1.05)
+    labels = ["QUIC", "NORM", "FCQUIC", r"FCQUIC$_{10}$", r"NORM$_{real}$"]
+    legend = fig.legend(handles=h, ncols=4, fancybox=True, handletextpad=0.2, columnspacing=0.5, labels=labels, bbox_to_anchor=(0.91, 1.15))  # , bbox_to_anchor=(1, 1.05)
     frame = legend.get_frame()
     frame.set_alpha(1)
     frame.set_color('white')
@@ -169,10 +193,10 @@ def plot_rct_cdf():
     ax.annotate(rf"Max$ ={max_80:10.2f}$ Mbps", (-0.23, 900), (2.2, 900 - shift), arrowprops=arrowprops, color=palette[0])
     ax.annotate(rf"Max$ ={max_6:10.2f}$ Mbps", (1-0.23, 750), (3.2, 750 - shift), arrowprops=arrowprops, color=palette[0])
 
-    plt.savefig("ebw.pdf", bbox_inches="tight")
+    plt.savefig("fr_ebw_total.pdf", bbox_inches="tight")
 
     # Repeat this plot but only with NORM and FCQUIC + sync.
-    df_sync = pd.concat([data_norm, data_fc, data_norm_sync, data_fc_sync, data_80_recv_sync, data_norm_80, data_norm_80_sync, data_80_recv_fcquic, data_fcquic_sync_1, data_norm_sync_60])
+    df_sync = pd.concat([data_norm, data_fc, data_norm_sync, data_fc_sync, data_80_recv_sync, data_norm_80, data_norm_80_sync, data_80_recv_fcquic, data_fcquic_sync_1, data_norm_sync_60, data_norm_2, data_norm_80_2])
     df_sync = df_sync[df_sync["RCT"].notnull()]
     df_sync["RCT"] /= 1000
     df_sync["EBW"] = 1000 * 8 / df_sync["RCT"]
@@ -183,8 +207,8 @@ def plot_rct_cdf():
     put_shade(ax, xs = [0.5 + i for i in range(7)])
 
     palette = sns.color_palette("colorblind")
-    palette = [palette[1], palette[2], palette[4], palette[7]]
-    a = sns.violinplot(df_sync, x="NB_CLIENTS", y="EBW", hue="PROTO", ax=ax, density_norm="width", legend="auto", fill=False, palette=palette, hue_order=["NORM", "FCQUIC", "NORM-SYNC", "FCQUIC-SYNC"], )
+    palette = [palette[1], "black", palette[2], palette[4], palette[7]]
+    a = sns.violinplot(df_sync, x="NB_CLIENTS", y="EBW", hue="PROTO", ax=ax, density_norm="width", legend="auto", fill=False, palette=palette, hue_order=["NORM", "NORM-REAL", "FCQUIC", "NORM-SYNC", "FCQUIC-SYNC"], )
     # a = sns.lineplot(df, x="NB_CLIENTS", y="RCT", hue="PROTO", ax=ax, legend="auto", color=sns.color_palette("colorblind"), style="PROTO", markers=True, markersize=MARKERSIZE, linewidth=LINEWIDTH)
     h, l = a.get_legend_handles_labels()
     a.legend_.remove()
@@ -193,33 +217,37 @@ def plot_rct_cdf():
     ax.set_axisbelow(True)
     ax.set_xlabel("Number of receivers")
     ax.set_ylabel("Goodput [Mbps]")
+    ax.set_yticks([i * 100 for i in range(9)])
 
-    labels = ["NORM", "FCQUIC", r"NORM$_{sync}$", r"FCQUIC$_{sync}$"]
-    legend = fig.legend(handles=h, ncols=4, fancybox=True, handletextpad=0.2, columnspacing=0.5, labels=labels, bbox_to_anchor=(0.91, 1.12))  # , bbox_to_anchor=(1, 1.05)
+    labels = ["NORM", r"NORM$_{real}$", "FCQUIC", r"NORM$_{sync}$", r"FCQUIC$_{sync}$"]
+    legend = fig.legend(handles=h, ncols=4, fancybox=True, handletextpad=0.2, columnspacing=0.5, labels=labels, bbox_to_anchor=(0.91, 1.15))  # , bbox_to_anchor=(1, 1.05)
     frame = legend.get_frame()
     frame.set_alpha(1)
     frame.set_color('white')
     frame.set_edgecolor('black')
     frame.set_boxstyle('Square', pad=0.1)
 
-    plt.savefig("ebw-sync.pdf", bbox_inches="tight")
+    plt.savefig("fr_ebw_sync_total.pdf", bbox_inches="tight")
 
     # Second plot, the CDF of the RCT for 80 receivers.
-    latexify(fig_height=FIG_HEIGHT * 0.67, nb_subplots_line=1, columns=1)
+    latexify(fig_height=FIG_HEIGHT * 0.8, nb_subplots_line=2, columns=1)
     fig, ax = plt.subplots()
 
     df_60 = df[df["NB_CLIENTS"] == 60]
-    print(df_60[df_60["PROTO"] == "NORM"])
-    a = sns.ecdfplot(df_60, x="EBW", hue="PROTO", palette=sns.color_palette("colorblind"), ax=ax, hue_order=["QUIC", "NORM", "FCQUIC", "FCQUIC-10"])
-    for lines, linestyle, legend_handle in zip(ax.lines[::-1], ['-', '--', ':', '-.'], ax.legend_.legend_handles):
+    palette = sns.color_palette("colorblind")
+    palette = [palette[0], palette[1], palette[2], palette[3], "black"]
+    a = sns.ecdfplot(df_60, x="EBW", hue="PROTO", palette=palette, ax=ax, hue_order=["QUIC", "NORM", "FCQUIC", "FCQUIC-10", "NORM-REAL"])
+    for lines, linestyle, legend_handle in zip(ax.lines[::-1], LINESTYLES, ax.legend_.legend_handles):
         lines.set_linestyle(linestyle)
+        lines.set_linewidth(LINEWIDTH)
         legend_handle.set_linestyle(linestyle)
+        legend_handle.set_linewidth(LINEWIDTH)
 
     h = ax.legend_.legend_handles
     a.legend_.remove()
 
-    labels = ["QUIC", "NORM", "FCQUIC", r"FCQUIC$_{10}$"]
-    legend = fig.legend(handles=h, ncols=2, fancybox=True, handletextpad=0.2, columnspacing=0.5, labels=labels, bbox_to_anchor=(0.923, 1.23))  # , bbox_to_anchor=(1, 1.05)  # (0.915, 1.12)
+    labels = ["QUIC", "NORM", "FCQUIC", r"FCQUIC$_{10}$", r"NORM$_{real}$"]
+    legend = fig.legend(handles=h, ncols=4, fancybox=True, handletextpad=0.2, columnspacing=0.5, labels=labels, bbox_to_anchor=(0.923, 1.2))  # , bbox_to_anchor=(1, 1.05)  # (0.915, 1.12)
     frame = legend.get_frame()
     frame.set_alpha(1)
     frame.set_color('white')
@@ -232,7 +260,40 @@ def plot_rct_cdf():
     ax.grid(True)
     ax.set_axisbelow(True)
 
-    plt.savefig("ebw-ecdf-80.pdf", bbox_inches="tight")
+    plt.savefig("fr_ebw_ecdf_80.pdf", bbox_inches="tight")
+
+    # Third plot: the same as the first but in lineplot.
+    latexify(fig_height=FIG_HEIGHT * 0.8, nb_subplots_line=2, columns=1)
+    fig, ax = plt.subplots()
+
+    df["EBW-TIMES-CLIENT"] = df["EBW"] * df["NB_CLIENTS"] / 1000
+
+    a = sns.lineplot(df, x="NB_CLIENTS", y="EBW-TIMES-CLIENT", hue="PROTO", ax=ax, palette=palette, hue_order=["QUIC", "NORM", "FCQUIC", "FCQUIC-10", "NORM-REAL"], style="PROTO", markers=True, markersize=MARKERSIZE, linewidth=2)
+    h, l = a.get_legend_handles_labels()
+    a.legend_.remove()
+
+    ax.grid(True, which="both")
+    ax.set_axisbelow(True)
+    ax.set_xlabel("Number of receivers")
+    ax.set_ylabel("Cumulated\nGoodput [Gbps]")
+    # ax.set_yticks([0, 100, 300, 500, 1000])
+
+    labels = ["QUIC", "NORM", "FCQUIC", r"FCQUIC$_{10}$", r"NORM$_{real}$"]
+    legend = fig.legend(handles=h, ncols=4, fancybox=True, handletextpad=0.2, columnspacing=0.5, labels=labels, bbox_to_anchor=(0.91, 1.2))  # , bbox_to_anchor=(1, 1.05)
+    frame = legend.get_frame()
+    frame.set_alpha(1)
+    frame.set_color('white')
+    frame.set_edgecolor('black')
+    frame.set_boxstyle('Square', pad=0.1)
+
+    plt.savefig("fr_ebw_lineplot_total.pdf", bbox_inches="tight")
+
+    # Fourth plot: The number of receivers who correctly finished for each protocol.
+    latexify(fig_height=FIG_HEIGHT, nb_subplots_line=2, columns=1)
+    fig, ax = plt.subplots()
+
+    df_by_client = df.groupby(["NB_CLIENTS", "PROTO"]).size()
+    print(df_by_client)
 
 
 def plot_throughput():
@@ -277,6 +338,8 @@ def plot_throughput():
     df_uc_down["UC-RATE-ALL"] /= 1000000000
     df_uc_up["CLIENT-RATE-SUM"] /= 1000000
 
+    print(df_uc_up[df_uc_up["PROTO"] == "FCQUIC-10"]["CLIENT-RATE-SUM"].mean(), df_uc_up[df_uc_up["PROTO"] == "NORM"]["CLIENT-RATE-SUM"].mean())
+
     latexify(fig_height=FIG_HEIGHT * 1.5, nb_subplots_line=2, columns=1)
     fig, axs = plt.subplots(3, 1, sharex=True)
 
@@ -292,7 +355,7 @@ def plot_throughput():
     a.legend_.remove()
 
     labels = ["QUIC", "NORM", "FCQUIC", r"FCQUIC$_{10}$"]
-    legend = fig.legend(handles=h, ncols=4, fancybox=True, handletextpad=0.2, columnspacing=0.5, labels=labels, bbox_to_anchor=(0.9, 0.65))  # , (0.91, 1.0)
+    legend = fig.legend(handles=h, ncols=4, fancybox=True, handletextpad=0.2, columnspacing=0.5, labels=labels, bbox_to_anchor=(0.9, 1.0))  # , (0.91, 1.0)
     frame = legend.get_frame()
     frame.set_alpha(1)
     frame.set_color('white')
@@ -308,9 +371,9 @@ def plot_throughput():
     # axs[1].set_yticks([10, 1, 0.1, 0.01, 0.001, 0.0001])
     # axs[1].set_yticklabels(["10.0", "", "", "0.01", "", ""])
 
-    axs[0].set_yticks([0, 10, 20])
-    axs[2].set_yticks([0, 200, 400])
-    axs[1].set_yticks([0, 3, 6])
+    axs[0].set_yticks([0, 5, 10, 15, 20, 25])
+    axs[2].set_yticks([i * 200 for i in range(4)])
+    axs[1].set_yticks([0, 2, 4, 6, 8])
 
     axs[0].set_ylabel("MC\n[Gbps]")
     axs[1].set_ylabel(r"S$\rightarrow$R" + "\n[Gbps]")
@@ -321,7 +384,7 @@ def plot_throughput():
         ax.grid()
         ax.set_axisbelow(True)
 
-    plt.savefig("throughput.pdf", bbox_inches="tight")
+    plt.savefig("fr_throughput.pdf", bbox_inches="tight")
 
     # Plot the number of drops.
     latexify(fig_height=FIG_HEIGHT, nb_subplots_line=2, columns=1)
@@ -354,7 +417,7 @@ def plot_ebw_by_poisson():
     df["RCT"] /= 1000
     df["EBW"] = 1000 * 8 / df["RCT"]
 
-    latexify(fig_height=FIG_HEIGHT * 0.67, nb_subplots_line=2, columns=1)
+    latexify(fig_height=FIG_HEIGHT * 0.8, nb_subplots_line=2, columns=1)
     fig, ax = plt.subplots()
 
     put_shade(ax, xs = [0.5 + i for i in range(6)])
@@ -389,7 +452,7 @@ def plot_ebw_by_poisson():
     frame.set_edgecolor('black')
     frame.set_boxstyle('Square', pad=0.1)
 
-    plt.savefig("ebw-lambda.pdf", bbox_inches="tight")
+    plt.savefig("fr_ebw_lambda.pdf", bbox_inches="tight")
 
 
 def plot_nb_ctl():
@@ -414,7 +477,7 @@ def plot_nb_ctl():
 
     df_total = pd.concat([df, df2, df3])
 
-    latexify(fig_height=FIG_HEIGHT * 0.67, nb_subplots_line=2, columns=1)
+    latexify(fig_height=FIG_HEIGHT * 0.8, nb_subplots_line=2, columns=1)
     fig, ax = plt.subplots()
 
     palette = sns.color_palette("colorblind")
@@ -440,9 +503,9 @@ def plot_nb_ctl():
 
     ax.set_yticks([0, 100, 200, 300, 400])
 
-    plt.savefig("nb-ctl.pdf", bbox_inches="tight")
+    plt.savefig("fr_nb_ctl.pdf", bbox_inches="tight")
 
-    latexify(fig_height=FIG_HEIGHT * 0.67, nb_subplots_line=2, columns=1)
+    latexify(fig_height=FIG_HEIGHT * 0.8, nb_subplots_line=2, columns=1)
     fig, ax = plt.subplots()
 
     put_shade(ax, xs = [0.5 + i for i in range(10)])
@@ -467,7 +530,7 @@ def plot_nb_ctl():
     a.legend_.remove()
 
     labels = ["FCQUIC", r"FCQUIC$_{10}$"]
-    legend = fig.legend(handles=h, ncols=4, fancybox=True, handletextpad=0.2, columnspacing=0.5, labels=labels, bbox_to_anchor=(0.9, 0.35))  # , bbox_to_anchor=(1, 1.05)
+    legend = fig.legend(handles=h, ncols=4, fancybox=True, handletextpad=0.2, columnspacing=0.5, labels=labels, bbox_to_anchor=(0.9, 0.32))  # , bbox_to_anchor=(1, 1.05)
     frame = legend.get_frame()
     frame.set_alpha(1)
     frame.set_color('white')
@@ -485,7 +548,7 @@ def plot_nb_ctl():
     # ax.grid(True)
     # ax.set_axisbelow(True)
 
-    plt.savefig("nb-ctl-overhead.pdf", bbox_inches="tight")
+    plt.savefig("fr_nb_ctl_overhead.pdf", bbox_inches="tight")
 
     df_mc = df_total[df_total["MC-RATE-SUM"].notnull()]
     df_uc_down = df_total[df_total["UC-RATE-SUM"].notnull()]
@@ -527,7 +590,7 @@ def plot_nb_ctl():
         ax.grid()
         ax.set_axisbelow(True)
 
-    plt.savefig("throughput-nb-ctl.pdf", bbox_inches="tight")
+    plt.savefig("fr_throughput_nb_ctl.pdf", bbox_inches="tight")
     
 
 
@@ -594,7 +657,7 @@ def plot_by_block():
     df["RCT"] /= 1000
     df["BLOCKSIZE"] /= 1000000
 
-    latexify(fig_height=FIG_HEIGHT * 0.67, nb_subplots_line=2, columns=1)
+    latexify(fig_height=FIG_HEIGHT * 0.8, nb_subplots_line=2, columns=1)
     fig, ax = plt.subplots()
 
     put_shade(ax, xs = [0.5 + i for i in range(6)])
@@ -626,7 +689,7 @@ def plot_by_block():
     ax.annotate(r"$\alpha=1$", (4.6, 43.5), (3.8, 55), arrowprops=arrowprops, color=color)
 
     labels = ["Theoretical", "FCQUIC", r"FCQUIC$_{10}$"]
-    legend = fig.legend(handles=h, ncols=4, fancybox=True, handletextpad=0.2, columnspacing=0.5, labels=labels, bbox_to_anchor=(0.785, 0.35))  # , bbox_to_anchor=(1, 1.05)
+    legend = fig.legend(handles=h, ncols=4, fancybox=True, handletextpad=0.2, columnspacing=0.5, labels=labels, bbox_to_anchor=(0.785, 1.10))  # , bbox_to_anchor=(1, 1.05)
     frame = legend.get_frame()
     frame.set_alpha(1)
     frame.set_color('white')
@@ -638,7 +701,7 @@ def plot_by_block():
     ax.set_ylabel("Download time [s]")
     ax.yaxis.set_label_coords(-0.06,0.45)
     ax.grid(True)
-    plt.savefig("blocksize.pdf", bbox_inches="tight")
+    plt.savefig("fr_blocksize.pdf", bbox_inches="tight")
 
 
 def plot_by_loss():
@@ -900,7 +963,7 @@ def plot_violin_description():
 
     ax.set_xlim(-0.5, 1.25)
     
-    plt.savefig("violin-description.pdf", bbox_inches="tight")
+    plt.savefig("fr_violin_description.pdf", bbox_inches="tight")
 
 
 def plot_loss_related():
@@ -909,6 +972,10 @@ def plot_loss_related():
     data_fc.loc[data_fc['NB_IMPACTED_LOSS'] == 3, 'NB_IMPACTED_LOSS'] = 2
     data_fc.loc[data_fc['NB_IMPACTED_LOSS'] == 9, 'NB_IMPACTED_LOSS'] = 3
     data_fc["PROTO"] = "FCQUIC"
+
+    data_fc_cca_uc = read_csv_single("res-01-19-loss-uc-path.csv", filter_columns=[])
+    data_fc_cca_uc["PROTO"] = r"FCQUIC-CCA$_{uc}$"
+    data_fc_cca_uc = data_fc_cca_uc[data_fc_cca_uc["NB_IMPACTED_LOSS"] < 4]
 
     data_quic = read_csv_single("res-08-12-test-loss-quic-2.csv", filter_columns=[])
     data_quic["PROTO"] = "QUIC"
@@ -919,24 +986,24 @@ def plot_loss_related():
     for i in range(1, 4):
         print(data_norm[data_norm["NB_IMPACTED_LOSS"] == i].shape)
 
-    df = pd.concat([data_quic, data_norm, data_fc])
+    df = pd.concat([data_quic, data_norm, data_fc, data_fc_cca_uc])
     df = df[df["RCT"].notnull()]
     df["RCT"] /= 1000
     df["EBW"] = 1000 * 8 / df["RCT"]
     df["NB_IMPACTED_LOSS"] *= 4
 
-    latexify(fig_height=FIG_HEIGHT * 0.67, nb_subplots_line=2, columns=1)
+    latexify(fig_height=FIG_HEIGHT * 0.8, nb_subplots_line=2, columns=1)
     fig, ax = plt.subplots()
 
     put_shade(ax, xs = [0.5 + i for i in range(4)])
 
     palette = sns.color_palette("colorblind")
-    palette = [palette[0], palette[4], palette[2]]
+    palette = [palette[0], palette[4], palette[2], palette[5]]
     a = sns.violinplot(df, x="NB_IMPACTED_LOSS", y="EBW", hue="PROTO", ax=ax, cut=0, fill=False, density_norm="width", palette=palette)
     h, l = a.get_legend_handles_labels()
     l[1] = r"NORM$_{sync}$"
     a.legend_.remove()
-    legend = fig.legend(handles=h, ncols=4, fancybox=True, handletextpad=0.2, columnspacing=0.5, labels=l, bbox_to_anchor=(0.9, 0.88))  # , bbox_to_anchor=(1, 1.05)
+    legend = fig.legend(handles=h, ncols=4, fancybox=True, handletextpad=0.2, columnspacing=0.5, labels=l, bbox_to_anchor=(0.91, 1.1))  # , bbox_to_anchor=(1, 1.05)
     frame = legend.get_frame()
     frame.set_alpha(1)
     frame.set_color('white')
@@ -955,7 +1022,7 @@ def plot_loss_related():
     ax.yaxis.set_major_formatter(ScalarIntegerFormatterForceFormat())
     ax.grid(True, which="both")
     ax.set_axisbelow(True)
-    plt.savefig("ebw-loss-2.pdf", bbox_inches="tight")
+    plt.savefig("fr_ebw_loss.pdf", bbox_inches="tight")
 
 
 if __name__ == "__main__":
