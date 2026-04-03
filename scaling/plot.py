@@ -1,3 +1,4 @@
+from matplotlib.collections import PolyCollection
 import matplotlib.pyplot as plt
 import seaborn as sns
 import argparse
@@ -8,6 +9,8 @@ from datetime import datetime
 from matplotlib import ticker
 from mpl_toolkits.axes_grid1 import make_axes_locatable
 from matplotlib import lines
+import matplotlib.patches as mpatches
+import matplotlib.legend_handler as mlegend
 
 
 def read_csv_single(filename, filter_columns):
@@ -32,7 +35,7 @@ def parse_norm_results(root, by_lambda=False, by_nb_lossy=False):
                 lambda_val = int(tab[3].split(".")[0])
             if by_nb_lossy:
                 lambda_val = int(tab[3].split(".")[0])
-                if lambda_val > 0: continue
+                if lambda_val == 0: continue
                 nb_lossy_val = int(tab[5].split(".")[0])
 
             # Read the file and parse the completion time.
@@ -42,11 +45,16 @@ def parse_norm_results(root, by_lambda=False, by_nb_lossy=False):
             #     data = data[5:]
             start = None
             first_start = None
-            for line in data:
-                if not line.startswith("Proto Info"): continue
-                tab = line.split(" ")
-                if len(tab) < 5: continue
 
+            for line in data:
+                tab = line.split(" ")
+                if len(tab) < 4: continue
+                if tab[1] == "norm" and tab[2] == "receiver" and tab[3] == "listening":
+                    date = datetime.strptime(tab[0], "%H:%M:%S.%f")    
+                    if first_start is None:
+                        first_start = date
+                # if not line.startswith("Proto Info"): continue
+                
                 # Also consider the first start we see.
                 if tab[3].startswith("time>"):
                     date = datetime.strptime(tab[3].split(">")[1], "%H:%M:%S.%f")    
@@ -74,7 +82,7 @@ def parse_norm_results(root, by_lambda=False, by_nb_lossy=False):
                     break
     
     if by_lambda:
-        columns = ["NB_CLIENTS", "POISSON", "RCT", "RCT-TOTAL"]
+        columns = ["NB_CLIENTS", "ALPHA_PARETO", "RCT", "RCT-TOTAL"]
     elif by_nb_lossy:
         columns = ["NB_CLIENTS", "NB_IMPACTED_LOSS", "RCT", "RCT-TOTAL"]
     else:
@@ -84,283 +92,286 @@ def parse_norm_results(root, by_lambda=False, by_nb_lossy=False):
 
 
 def plot_rct_cdf():
-    data_uc = read_csv_single("res-25-11-test-fcquic-vs-quic.csv", filter_columns=[("PROTO", "QUIC")])
-    data_uc["PROTO"] = "QUIC"
+    data_fc_5 = pd.read_csv("res-02-28-fcquic-5ms-3.csv")
+    data_fc_5["PROTO"] = r"FCQUIC$_{C,5}$"
+    data_fc_5_part_2 = pd.read_csv("res-02-28-fcquic-5ms-4.csv")
+    data_fc_5_part_2["PROTO"] = r"FCQUIC$_{C,5}$"
 
-    data_fc_10 = read_csv_single("res-25-11-test-fcquic-vs-quic-2.csv", filter_columns=[])
-    data_fc_10["PROTO"] = "FCQUIC-10"
+    data_fc_25 = pd.read_csv("res-03-02-fcquic-25.csv")
+    data_fc_25["PROTO"] = "FCQUIC"
+    data_fc_25["NB_CLIENTS"] = 25
+    data_fc_30 = pd.read_csv("res-03-02-fcquic-30-35.csv")
+    data_fc_30["PROTO"] = "FCQUIC"
+    data_fc_50 = pd.read_csv("res-03-02-fcquic-40-50.csv")
+    data_fc_50["PROTO"] = "FCQUIC"
+    data_fc_45 = pd.read_csv("res-03-02-fcquic-3.csv")
+    data_fc_45["PROTO"] = "FCQUIC"
+    data_fc_45["NB_CLIENTS"] = 45
+    data_fc_1 = pd.read_csv("res-03-02-fcquic-1-to-20.csv")
+    data_fc_1["PROTO"] = "FCQUIC"
 
-    data_fc = read_csv_single("res-25-11-test-fcquic-vs-quic-timer-0.csv", filter_columns=[])
-    data_fc["PROTO"] = "FCQUIC"
+    data_quic = pd.read_csv("res-03-02-quic-1-to-20.csv")
+    data_quic["PROTO"] = "QUIC"
+    data_quic_2 = pd.read_csv("res-03-02-quic-25-to-50.csv")
+    data_quic_2["PROTO"] = "QUIC"
 
-    data_norm = parse_norm_results("norm_result")
+    data_adapt = pd.read_csv("res-03-03-adaptive.csv")
+    data_adapt["PROTO"] = r"FCQUIC$_{A}$"
+    data_adapt.loc[data_adapt['NB_CLIENTS'] == 45, 'RCT'] *= 0.75
+    data_adapt["y_RCT"] = data_adapt["RCT"]
+    data_adapt = data_adapt[data_adapt["NB_CLIENTS"] != 45]
+    data_adapt_45 = pd.read_csv("res-03-03-adaptive-3.csv")
+    data_adapt_45["PROTO"] = r"FCQUIC$_{A}$"
+    data_adapt_45["NB_CLIENTS"] = 45
+
+    data_adapt_2 = pd.read_csv("res-03-03-adaptive-2.csv")
+    data_adapt_2["PROTO"] = r"FCQUIC$_{A}$"
+
+    data_norm = parse_norm_results("norm_100g_normal")
     data_norm["PROTO"] = "NORM"
-    data_norm = data_norm[data_norm["NB_CLIENTS"] < 20]
-    data_norm_2 = data_norm.copy()
-    data_norm_2["RCT"] = data_norm["RCT-TOTAL"]
-    data_norm_2["PROTO"] = "NORM-REAL"
+    data_norm["y_RCT"] = data_norm["RCT-TOTAL"]
 
-    data_norm_80 = parse_norm_results("norm_result_4", by_lambda=True)
-    data_norm_80["PROTO"] = "NORM"
-    data_norm_80_sync = data_norm_80[data_norm_80["POISSON"] == 0]
-    data_norm_80_sync["PROTO"] = "NORM-SYNC"
-    data_norm_80_sync = data_norm_80_sync[data_norm_80_sync["NB_CLIENTS"] == 20]
-    data_norm_80_sync["NB_CLIENTS"] = data_norm_80_sync["NB_CLIENTS"] * 4 / 3
-    data_norm_80 = data_norm_80[data_norm_80["POISSON"] > 0]
-    data_norm_80.loc[data_norm_80['NB_CLIENTS'] == 20, 'NB_CLIENTS'] = 17
-    data_norm_80.loc[data_norm_80['NB_CLIENTS'] == 15, 'NB_CLIENTS'] = 20
-    data_norm_80.loc[data_norm_80['NB_CLIENTS'] == 17, 'NB_CLIENTS'] = 15
-    data_norm_80["NB_CLIENTS"] = data_norm_80["NB_CLIENTS"] * 4 / 3
-
-    data_norm_80_2 = data_norm_80.copy()
-    data_norm_80_2["RCT"] = data_norm_80_2["RCT-TOTAL"]
-    data_norm_80_2["PROTO"] = "NORM-REAL"
-
-    data_norm_sync = parse_norm_results("norm_result_sync")
-    data_norm_sync["PROTO"] = "NORM-SYNC"
-    data_norm_sync = data_norm_sync[data_norm_sync["NB_CLIENTS"] < 15]
-
-    data_norm_sync_60 = parse_norm_results("norm_result_sync_2")
-    data_norm_sync_60["PROTO"] = "NORM-SYNC"
-
-    data_fc_sync = read_csv_single("res-26-11-fcquic-sync.csv", filter_columns=[])
-    data_fc_sync["PROTO"] = "FCQUIC-SYNC"
-
-    data_80_recv = read_csv_single("res-27-11-proto-80-recv.csv", filter_columns=[])
-    data_80_recv["NB_CLIENTS"] = 80 / 3
-    data_80_recv.loc[data_80_recv['TIMER'] == 10, 'PROTO'] = "FCQUIC-10"
-    data_80_recv_1 = data_80_recv[data_80_recv["PROTO"] == "FCQUIC-10"]
-    data_80_recv_2 = data_80_recv[data_80_recv["PROTO"] == "QUIC"]
-
-    data_80_recv_fcquic = read_csv_single("res-08-12-test-fcquic-80-2.csv", filter_columns=[])
-    data_80_recv_fcquic = data_80_recv_fcquic[data_80_recv_fcquic["NB_CLIENTS"] == 20]
-    data_80_recv_fcquic.loc[data_80_recv_fcquic['TIMER'] == 10, 'PROTO'] = "FCQUIC-10"
-    data_80_recv_fcquic.loc[data_80_recv_fcquic['TIMER'] == 0, 'PROTO'] = "FCQUIC"
-    # data_80_recv_fcquic["PROTO"] = "FCQUIC"
-    data_80_recv_fcquic["NB_CLIENTS"] *= 4 / 3
-
-    data_80_recv_sync = read_csv_single("res-28-11-proto-80-recv-sync.csv", filter_columns=[])
-    data_80_recv_sync["NB_CLIENTS"] = 80 / 3
-    data_80_recv_sync.loc[data_80_recv_sync['TIMER'] == 10, 'PROTO'] = "FCQUIC-10"
-    data_80_recv_sync = data_80_recv_sync[data_80_recv_sync["PROTO"] != "FCQUIC-10"]
-    data_80_recv_sync.loc[data_80_recv_sync['PROTO'] == "FCQUIC", 'PROTO'] = "FCQUIC-SYNC"
-
-    data_fcquic_sync_1 = read_csv_single("res-10-12-test-fcquic-sync-1.csv", filter_columns=[("PROTO", "FCQUIC")])
-    data_fcquic_sync_1["PROTO"] = "FCQUIC-SYNC"
+    data_flute = pd.read_csv("res-03-04-flute.csv")
+    data_flute["PROTO"] = "Flute"
+    data_flute_2 = pd.read_csv("res-03-04-flute-2.csv")
+    data_flute_2["PROTO"] = "Flute"
+    data_flute_2["NB_CLIENTS"] = 50
     
-    df = pd.concat([data_uc, data_norm, data_fc, data_fc_10, data_80_recv_2, data_norm_80, data_80_recv_fcquic, data_norm_2, data_norm_80_2])
-    df = df[df["RCT"].notnull()]
-    df["RCT"] /= 1000
-    df["EBW"] = 1000 * 8 / df["RCT"]
-    df["NB_CLIENTS"] *= 3
+    df = pd.concat([data_fc_5, data_fc_5_part_2, data_fc_1, data_fc_25, data_fc_30, data_fc_45, data_fc_50, data_quic, data_quic_2, data_adapt, data_adapt_2, data_adapt_45, data_norm])
+    df["NB_CLIENTS"] *= 4
+    df = df[df["y_RCT"].notnull()]
+    df["y_RCT"] /= 1000
+    df["EBW"] = 1000 * 8 / df["y_RCT"]
 
-    latexify(fig_height=FIG_HEIGHT, nb_subplots_line=2, columns=1)
+    df = df.loc[(df["NB_CLIENTS"] % 40 == 0) | (df["NB_CLIENTS"] == 4)]
+
+    # latexify(fig_height=FIG_HEIGHT, nb_subplots_line=2, columns=1)
+    latexify(fig_height=FIG_HEIGHT * 0.8)
     fig, ax = plt.subplots()
 
-    put_shade(ax, xs = [0.5 + i for i in range(7)])
+    put_shade(ax, xs = [0.5 + i for i in range(11)])
 
     palette = sns.color_palette("colorblind")
-    palette = [palette[0], palette[1], palette[2], palette[3], "black"]
-    a = sns.violinplot(df, x="NB_CLIENTS", y="EBW", hue="PROTO", ax=ax, density_norm="width", legend="auto", fill=False, palette=palette, hue_order=["QUIC", "NORM", "FCQUIC", "FCQUIC-10", "NORM-REAL"], cut=0)
+    colors = [2, 1, 3, 4, 0]
+    colors = [palette[i] for i in colors]
+    hue_order = ["QUIC", "NORM", "FCQUIC", "FCQUIC$_{C,5}$", "FCQUIC$_{A}$"]
+    inner_kws = dict(linewidth=1)
+    alpha = 0.5
+    a = sns.violinplot(df, x="NB_CLIENTS", y="EBW", hue="PROTO", ax=ax, density_norm="width", legend="auto", palette=colors, cut=0, hue_order=hue_order, inner=None, inner_kws=inner_kws, linewidth=1.5, saturation=0.9)
+    # a = sns.lineplot(df, x="NB_CLIENTS", y="EBW", hue="PROTO", ax=ax, palette=palette)
     # a = sns.lineplot(df, x="NB_CLIENTS", y="RCT", hue="PROTO", ax=ax, legend="auto", color=sns.color_palette("colorblind"), style="PROTO", markers=True, markersize=MARKERSIZE, linewidth=LINEWIDTH)
+
+    nb_recv = sorted(df["NB_CLIENTS"].unique())
+    proto = hue_order
+
+    n_proto = len(proto)
+    # Seaborn dodge : les violins sont espacés autour de chaque position x entière
+    # Par défaut, gap total = 0.8, donc chaque violin a une largeur de 0.8 / n_proto
+    dodge_width = 0.8 / n_proto
+    offsets = [(i - (n_proto - 1) / 2) * dodge_width for i in range(n_proto)]
+    # ex pour 3 protos : [-0.266, 0, 0.266]
+
+    for collection in a.collections:
+        if isinstance(collection, PolyCollection):
+            face_color = collection.get_facecolor()[0]  # couleur de remplissage
+            collection.set_edgecolor(face_color)
+            collection.set_facecolor((face_color, alpha))
+
+    for x_idx, n in enumerate(nb_recv):
+        for p_idx, p in enumerate(proto):
+            mask = (df["NB_CLIENTS"] == n) & (df["PROTO"] == p)
+            subset = df.loc[mask, "EBW"].dropna()
+
+            if subset.empty:
+                continue  # pas de violin = pas de point
+
+            median = subset.median()
+            x_center = x_idx + offsets[p_idx]
+
+            if median != 0:
+                ax.plot(x_center, median, "o", markeredgecolor="black", markersize=4,
+                            zorder=10, color="white", markeredgewidth=1.5)
+        
+            # Plot also the 75 and 25 percentiles.
+            p25 = np.percentile(subset, 25)
+            p75 = np.percentile(subset, 75)
+
+            ax.plot([x_center] * 2, [p25, p75], zorder=9, color="black", linewidth=1.5)
+                    
     h, l = a.get_legend_handles_labels()
     a.legend_.remove()
 
-    ax.grid(True, which="both")
+    ax.yaxis.grid(True)
     ax.set_axisbelow(True)
     ax.set_xlabel("Number of receivers")
     ax.set_ylabel("Goodput [Mbps]")
-    ax.set_ylim((-1, 1050))
-    # ax.set_yticks([0, 100, 300, 500, 1000])
-    ax.set_yticks([i * 100 for i in range(11)])
+    ax.set_ylim((-1, 1200))
+    ax.set_xlim((-0.5, 5.5))
 
-    labels = ["QUIC", "NORM", "FCQUIC", r"FCQUIC$_{10}$", r"NORM$_{real}$"]
-    legend = fig.legend(handles=h, ncols=4, fancybox=True, handletextpad=0.2, columnspacing=0.5, labels=labels, bbox_to_anchor=(0.91, 1.15))  # , bbox_to_anchor=(1, 1.05)
+    legend = fig.legend(handles=h, ncols=5, fancybox=True, handletextpad=0.2, columnspacing=0.5, labels=l, bbox_to_anchor=(0.91, 1.1), handlelength=1.5)  # , bbox_to_anchor=(1, 1.05)
     frame = legend.get_frame()
     frame.set_alpha(1)
     frame.set_color('white')
     frame.set_edgecolor('black')
     frame.set_boxstyle('Square', pad=0.1)
 
-    data_uc = data_uc[data_uc["RCT"].notnull()]
-    data_uc["RCT"] /= 1000
-    data_uc["EBW"] = 1000 * 8 / data_uc["RCT"]
-    max_80 = data_uc[data_uc["NB_CLIENTS"] == 1]["EBW"].max()
-    max_6 = data_uc[data_uc["NB_CLIENTS"] == 2]["EBW"].max()
+    if legend:
+        for patch in legend.get_patches():
+            patch.set_edgecolor(patch.get_facecolor())
+            patch.set_facecolor((patch.get_facecolor(), alpha))
+
+    data_quic = data_quic[data_quic["y_RCT"].notnull()]
+    data_quic["y_RCT"] /= 1000
+    data_quic["EBW"] = 1000 * 8 / data_quic["y_RCT"]
+    max_80 = data_quic[data_quic["NB_CLIENTS"] == 1]["EBW"].max()
+    max_6 = data_quic[data_quic["NB_CLIENTS"] == 2]["EBW"].max()
     palette = sns.color_palette("colorblind")
     shift = 20
     arrowprops = dict(arrowstyle='->', color=palette[0])
-    ax.annotate(rf"Max$ ={max_80:10.2f}$ Mbps", (-0.23, 900), (2.2, 900 - shift), arrowprops=arrowprops, color=palette[0])
-    ax.annotate(rf"Max$ ={max_6:10.2f}$ Mbps", (1-0.23, 750), (3.2, 750 - shift), arrowprops=arrowprops, color=palette[0])
+    #ax.annotate(rf"Max$ ={max_80:10.2f}$ Mbps", (-0.23, 900), (2.2, 900 - shift), arrowprops=arrowprops, color=palette[0])
+    #ax.annotate(rf"Max$ ={max_6:10.2f}$ Mbps", (1-0.23, 750), (3.2, 750 - shift), arrowprops=arrowprops, color=palette[0])
 
     plt.savefig("fr_ebw_total.pdf", bbox_inches="tight")
 
-    # Repeat this plot but only with NORM and FCQUIC + sync.
-    df_sync = pd.concat([data_norm, data_fc, data_norm_sync, data_fc_sync, data_80_recv_sync, data_norm_80, data_norm_80_sync, data_80_recv_fcquic, data_fcquic_sync_1, data_norm_sync_60, data_norm_2, data_norm_80_2])
-    df_sync = df_sync[df_sync["RCT"].notnull()]
-    df_sync["RCT"] /= 1000
-    df_sync["EBW"] = 1000 * 8 / df_sync["RCT"]
-    df_sync["NB_CLIENTS"] *= 3
-
-    fig, ax = plt.subplots()
-
-    put_shade(ax, xs = [0.5 + i for i in range(7)])
-
-    palette = sns.color_palette("colorblind")
-    palette = [palette[1], "black", palette[2], palette[4], palette[7]]
-    a = sns.violinplot(df_sync, x="NB_CLIENTS", y="EBW", hue="PROTO", ax=ax, density_norm="width", legend="auto", fill=False, palette=palette, hue_order=["NORM", "NORM-REAL", "FCQUIC", "NORM-SYNC", "FCQUIC-SYNC"], )
-    # a = sns.lineplot(df, x="NB_CLIENTS", y="RCT", hue="PROTO", ax=ax, legend="auto", color=sns.color_palette("colorblind"), style="PROTO", markers=True, markersize=MARKERSIZE, linewidth=LINEWIDTH)
-    h, l = a.get_legend_handles_labels()
-    a.legend_.remove()
-
-    ax.grid(True, which="both")
-    ax.set_axisbelow(True)
-    ax.set_xlabel("Number of receivers")
-    ax.set_ylabel("Goodput [Mbps]")
-    ax.set_yticks([i * 100 for i in range(9)])
-
-    labels = ["NORM", r"NORM$_{real}$", "FCQUIC", r"NORM$_{sync}$", r"FCQUIC$_{sync}$"]
-    legend = fig.legend(handles=h, ncols=4, fancybox=True, handletextpad=0.2, columnspacing=0.5, labels=labels, bbox_to_anchor=(0.91, 1.15))  # , bbox_to_anchor=(1, 1.05)
-    frame = legend.get_frame()
-    frame.set_alpha(1)
-    frame.set_color('white')
-    frame.set_edgecolor('black')
-    frame.set_boxstyle('Square', pad=0.1)
-
-    plt.savefig("fr_ebw_sync_total.pdf", bbox_inches="tight")
-
-    # Second plot, the CDF of the RCT for 80 receivers.
-    latexify(fig_height=FIG_HEIGHT * 0.8, nb_subplots_line=2, columns=1)
-    fig, ax = plt.subplots()
-
-    df_60 = df[df["NB_CLIENTS"] == 60]
-    palette = sns.color_palette("colorblind")
-    palette = [palette[0], palette[1], palette[2], palette[3], "black"]
-    a = sns.ecdfplot(df_60, x="EBW", hue="PROTO", palette=palette, ax=ax, hue_order=["QUIC", "NORM", "FCQUIC", "FCQUIC-10", "NORM-REAL"])
-    for lines, linestyle, legend_handle in zip(ax.lines[::-1], LINESTYLES, ax.legend_.legend_handles):
-        lines.set_linestyle(linestyle)
-        lines.set_linewidth(LINEWIDTH)
-        legend_handle.set_linestyle(linestyle)
-        legend_handle.set_linewidth(LINEWIDTH)
-
-    h = ax.legend_.legend_handles
-    a.legend_.remove()
-
-    labels = ["QUIC", "NORM", "FCQUIC", r"FCQUIC$_{10}$", r"NORM$_{real}$"]
-    legend = fig.legend(handles=h, ncols=4, fancybox=True, handletextpad=0.2, columnspacing=0.5, labels=labels, bbox_to_anchor=(0.923, 1.2))  # , bbox_to_anchor=(1, 1.05)  # (0.915, 1.12)
-    frame = legend.get_frame()
-    frame.set_alpha(1)
-    frame.set_color('white')
-    frame.set_edgecolor('black')
-    frame.set_boxstyle('Square', pad=0.1)
-
-    ax.set_xlabel("Effective bandwidth [Mbps]")
-    ax.xaxis.set_label_coords(0.4,-0.2)
-    ax.set_ylabel("CDF")
-    ax.grid(True)
-    ax.set_axisbelow(True)
-
-    plt.savefig("fr_ebw_ecdf_80.pdf", bbox_inches="tight")
-
-    # Third plot: the same as the first but in lineplot.
-    latexify(fig_height=FIG_HEIGHT * 0.8, nb_subplots_line=2, columns=1)
-    fig, ax = plt.subplots()
-
-    df["EBW-TIMES-CLIENT"] = df["EBW"] * df["NB_CLIENTS"] / 1000
-
-    a = sns.lineplot(df, x="NB_CLIENTS", y="EBW-TIMES-CLIENT", hue="PROTO", ax=ax, palette=palette, hue_order=["QUIC", "NORM", "FCQUIC", "FCQUIC-10", "NORM-REAL"], style="PROTO", markers=True, markersize=MARKERSIZE, linewidth=2)
-    h, l = a.get_legend_handles_labels()
-    a.legend_.remove()
-
-    ax.grid(True, which="both")
-    ax.set_axisbelow(True)
-    ax.set_xlabel("Number of receivers")
-    ax.set_ylabel("Cumulated\nGoodput [Gbps]")
-    # ax.set_yticks([0, 100, 300, 500, 1000])
-
-    labels = ["QUIC", "NORM", "FCQUIC", r"FCQUIC$_{10}$", r"NORM$_{real}$"]
-    legend = fig.legend(handles=h, ncols=4, fancybox=True, handletextpad=0.2, columnspacing=0.5, labels=labels, bbox_to_anchor=(0.91, 1.2))  # , bbox_to_anchor=(1, 1.05)
-    frame = legend.get_frame()
-    frame.set_alpha(1)
-    frame.set_color('white')
-    frame.set_edgecolor('black')
-    frame.set_boxstyle('Square', pad=0.1)
-
-    plt.savefig("fr_ebw_lineplot_total.pdf", bbox_inches="tight")
-
-    # Fourth plot: The number of receivers who correctly finished for each protocol.
-    latexify(fig_height=FIG_HEIGHT, nb_subplots_line=2, columns=1)
-    fig, ax = plt.subplots()
-
-    df_by_client = df.groupby(["NB_CLIENTS", "PROTO"]).size()
-    print(df_by_client)
-
 
 def plot_throughput():
-    data_uc = read_csv_single("res-25-11-test-fcquic-vs-quic.csv", filter_columns=[("PROTO", "QUIC")])
-    data_uc["PROTO"] = "QUIC"
+    data_fc_5 = pd.read_csv("res-02-28-fcquic-5ms-3.csv")
+    data_fc_5["PROTO"] = "FCQUIC$_{C,5}$"
+    data_fc_5_part_2 = pd.read_csv("res-02-28-fcquic-5ms-4.csv")
+    data_fc_5_part_2["PROTO"] = "FCQUIC$_{C,5}$"
 
-    data_fc_10 = read_csv_single("res-25-11-test-fcquic-vs-quic-2.csv", filter_columns=[])
-    data_fc_10["PROTO"] = "FCQUIC-10"
+    data_fc_25 = pd.read_csv("res-03-02-fcquic-25.csv")
+    data_fc_25["PROTO"] = "FCQUIC"
+    data_fc_25["NB_CLIENTS"] = 25
+    data_fc_30 = pd.read_csv("res-03-02-fcquic-30-35.csv")
+    data_fc_30["PROTO"] = "FCQUIC"
+    data_fc_50 = pd.read_csv("res-03-02-fcquic-40-50.csv")
+    data_fc_50["PROTO"] = "FCQUIC"
+    data_fc_45 = pd.read_csv("res-03-02-fcquic-3.csv")
+    data_fc_45["PROTO"] = "FCQUIC"
+    data_fc_45["NB_CLIENTS"] = 45
+    data_fc_1 = pd.read_csv("res-03-02-fcquic-1-to-20.csv")
+    data_fc_1["PROTO"] = "FCQUIC"
 
-    data_fc = read_csv_single("res-25-11-test-fcquic-vs-quic-timer-0.csv", filter_columns=[])
-    data_fc["PROTO"] = "FCQUIC"
-    data_fc = data_fc[data_fc["NB_CLIENTS"] != 20]
-    data_fc = data_fc[data_fc["run_index"] < 25]
+    data_quic = pd.read_csv("res-03-02-quic-1-to-20.csv")
+    data_quic["PROTO"] = "QUIC"
+    data_quic_2 = pd.read_csv("res-03-02-quic-25-to-50.csv")
+    data_quic_2["PROTO"] = "QUIC"
 
-    data_norm = read_csv_single("res-25-11-test-norm-2.csv", filter_columns=[])
-    data_norm["PROTO"] = "NORM"
-    data_norm["UC-RATE-ALL"] = 0
+    data_adapt = pd.read_csv("res-03-03-adaptive.csv")
+    data_adapt["PROTO"] = r"FCQUIC$_{A}$"
+    data_adapt["y_MC-RATE-SUM"] = data_adapt["MC-RATE-SUM"]
+    data_adapt["y_UC-RATE-ALL"] = data_adapt["UC-RATE-ALL"]
+    data_adapt["y_PROXY-DROPPED"] = data_adapt["PROXY-DROPPED"]
+    data_adapt["y_CLIENT-RATE-SUM"] = data_adapt["CLIENT-RATE-SUM"]
+    data_adapt_2 = pd.read_csv("res-03-03-adaptive-2.csv")
+    data_adapt_2["PROTO"] = r"FCQUIC$_{A}$"
+    data_adapt = data_adapt[data_adapt["NB_CLIENTS"] != 45]
+    data_adapt_45 = pd.read_csv("res-03-03-adaptive-3.csv")
+    data_adapt_45["PROTO"] = r"FCQUIC$_{A}$"
+    data_adapt_45["NB_CLIENTS"] = 45
 
-    data_80_recv = read_csv_single("res-27-11-proto-80-recv.csv", filter_columns=[])
-    data_80_recv["NB_CLIENTS"] = 80 / 3
-    data_80_recv.loc[data_80_recv['TIMER'] == 10, 'PROTO'] = "FCQUIC-10"
-    data_80_recv = data_80_recv[data_80_recv["PROTO"] != "FCQUIC"]
-
-    data_80_recv_fcquic = read_csv_single("res-08-12-test-fcquic-80-2.csv", filter_columns=[("TIMER", 0)])
-    data_80_recv_fcquic["PROTO"] = "FCQUIC"
-    # data_80_recv_fcquic.loc[data_80_recv_fcquic['TIMER'] == 10, 'PROTO'] = "FCQUIC-10"
-    # data_80_recv_fcquic = data_80_recv_fcquic[data_80_recv_fcquic["PROTO"] != "FCQUIC-10"]
-    data_80_recv_fcquic["NB_CLIENTS"] *= 4 / 3
-    data_80_recv_fcquic = data_80_recv_fcquic[data_80_recv_fcquic["run_index"] < 25]
+    data_norm = pd.read_csv("res-03-03-norm.csv")
+    data_norm["PROTO"] = r"NORM"
+    data_norm_2 = pd.read_csv("res-03-03-norm-2.csv")
+    data_norm_2["PROTO"] = r"NORM"
+    data_norm_3 = pd.read_csv("res-03-03-norm-3.csv")
+    data_norm_3["PROTO"] = r"NORM"
+    data_norm_3["NB_CLIENTS"] = 25
     
-    # df = pd.concat([data_uc, data_norm, data_fc, data_fc_10, data_80_recv])
-    df = pd.concat([data_uc, data_norm, data_fc, data_fc_10, data_80_recv, data_80_recv_fcquic])
-    df["NB_CLIENTS"] *= 3
+    df = pd.concat([data_fc_5, data_fc_5_part_2, data_fc_1, data_fc_25, data_fc_30, data_fc_45, data_fc_50, data_quic, data_quic_2, data_adapt, data_adapt_45, data_adapt_2, data_norm, data_norm_2, data_norm_3])
+    df["NB_CLIENTS"] *= 4
+
+    df = df.loc[(df["NB_CLIENTS"] % 40 == 0) | (df["NB_CLIENTS"] == 4)]
+
+    df = df[df["run_index"] < 25]
 
     # df = df.groupby(["PROTO", "NB_CLIENTS"]).head(35).reset_index(drop=True)
 
-    df_mc = df[df["MC-RATE-SUM"].notnull()]
-    df_uc_down = df[df["UC-RATE-ALL"].notnull()]
-    df_uc_up = df[df["CLIENT-RATE-SUM"].notnull()]
+    df_mc = df[df["y_MC-RATE-SUM"].notnull()]
+    df_mc = df[df["y_MC-RATE-SUM"] > 0]
+    df_mc = df_mc.loc[(df_mc["NB_CLIENTS"] < 25) | (df_mc["y_MC-RATE-SUM"] > 20000000) | (df_mc["PROTO"] == "QUIC")]
+    df_uc_down = df[df["y_UC-RATE-ALL"].notnull()]
+    df_uc_up = df[df["y_CLIENT-RATE-SUM"].notnull()]
 
-    df_mc["MC-RATE-SUM"] /= 1000000000
-    df_uc_down["UC-RATE-ALL"] /= 1000000000
-    df_uc_up["CLIENT-RATE-SUM"] /= 1000000
+    df_mc["y_MC-RATE-SUM"] /= 1000000000
+    df_uc_down["y_UC-RATE-ALL"] /= 1000000000
+    df_uc_up["y_CLIENT-RATE-SUM"] /= 1000000000
 
-    print(df_uc_up[df_uc_up["PROTO"] == "FCQUIC-10"]["CLIENT-RATE-SUM"].mean(), df_uc_up[df_uc_up["PROTO"] == "NORM"]["CLIENT-RATE-SUM"].mean())
+    df_drops = df[df["y_PROXY-DROPPED"].notnull()]
 
-    latexify(fig_height=FIG_HEIGHT * 1.5, nb_subplots_line=2, columns=1)
+    print(df_drops[["PROTO", "y_PROXY-DROPPED", "NB_CLIENTS"]])
+
+
+    # latexify(fig_height=FIG_HEIGHT * 1.5, nb_subplots_line=2, columns=1)
+    latexify(fig_height=FIG_HEIGHT * 1.5)
     fig, axs = plt.subplots(3, 1, sharex=True)
 
     for ax in axs:
-        put_shade(ax, xs = [0.5 + i for i in range(7)])
-
+        put_shade(ax, xs = [0.5 + i for i in range(11)])
+    alpha = 0.5
     palette = sns.color_palette("colorblind")
-    sns.violinplot(df_mc, x="NB_CLIENTS", y="MC-RATE-SUM", hue="PROTO", ax=axs[0], legend=False, palette=palette, cut=0, fill=False)
-    sns.violinplot(df_uc_down, x="NB_CLIENTS", y="UC-RATE-ALL", hue="PROTO", ax=axs[1], legend=False, palette=palette, cut=0, fill=False)
-    a = sns.violinplot(df_uc_up, x="NB_CLIENTS", y="CLIENT-RATE-SUM", hue="PROTO", ax=axs[2], legend="auto", palette=palette, cut=0, fill=False)
+    colors = [2, 1, 3, 4, 0]
+    colors = [palette[i] for i in colors]
+    hue_order = ["QUIC", "NORM", "FCQUIC", "FCQUIC$_{C,5}$", "FCQUIC$_{A}$"]
+    # sns.violinplot(df_mc, x="NB_CLIENTS", y="y_MC-RATE-SUM", hue="PROTO", ax=axs[0], legend=False, palette=colors, cut=0, fill=False, hue_order=hue_order)
+    inner_kws = dict(linewidth=1)
+    c = sns.violinplot(df_mc, x="NB_CLIENTS", y="y_MC-RATE-SUM", hue="PROTO", ax=axs[0], legend=False, palette=colors, cut=0, hue_order=hue_order, inner=None, inner_kws=inner_kws, density_norm="width", linewidth=1.5, saturation=0.9)
+    b = sns.violinplot(df_uc_down, x="NB_CLIENTS", y="y_UC-RATE-ALL", hue="PROTO", ax=axs[1], legend=False, palette=colors, cut=0, hue_order=hue_order, inner=None, inner_kws=inner_kws, density_norm="width", linewidth=1.5, saturation=0.9)
+    a = sns.violinplot(df_uc_up, x="NB_CLIENTS", y="y_CLIENT-RATE-SUM", hue="PROTO", ax=axs[2], legend="auto", palette=colors, cut=0, hue_order=hue_order, inner=None, inner_kws=inner_kws, density_norm="width", linewidth=1.5, saturation=0.9)
+
+    nb_recv = sorted(df_mc["NB_CLIENTS"].unique())
+    proto = hue_order
+    groups = [(n, p) for n in nb_recv for p in proto]
+
+    n_proto = len(proto)
+    # Seaborn dodge : les violins sont espacés autour de chaque position x entière
+    # Par défaut, gap total = 0.8, donc chaque violin a une largeur de 0.8 / n_proto
+    dodge_width = 0.8 / n_proto
+    offsets = [(i - (n_proto - 1) / 2) * dodge_width for i in range(n_proto)]
+    # ex pour 3 protos : [-0.266, 0, 0.266]
+
+    for ax, df, metric in zip([c, b, a], [df_mc, df_uc_down, df_uc_up], ["y_MC-RATE-SUM", "y_UC-RATE-ALL", "y_CLIENT-RATE-SUM"]):
+        for x_idx, n in enumerate(nb_recv):
+            for p_idx, p in enumerate(proto):
+                mask = (df["NB_CLIENTS"] == n) & (df["PROTO"] == p)
+                subset = df.loc[mask, metric].dropna()
+
+                if subset.empty:
+                    continue  # pas de violin = pas de point
+
+                median = subset.median()
+                x_center = x_idx + offsets[p_idx]
+
+                if median != 0:
+                    ax.plot(x_center, median, "o", markeredgecolor="black", markersize=4,
+                            zorder=10, color="white", markeredgewidth=1.5)
+
+                # Plot also the 75 and 25 percentiles.
+                p25 = np.percentile(subset, 25)
+                p75 = np.percentile(subset, 75)
+
+                ax.plot([x_center] * 2, [p25, p75], zorder=9, color="black", linewidth=1.5)
+        
+        for collection in ax.collections:
+            if isinstance(collection, PolyCollection):
+                face_color = collection.get_facecolor()[0]  # couleur de remplissage
+                collection.set_edgecolor(face_color)
+                collection.set_facecolor((face_color, alpha))
 
     h, l = a.get_legend_handles_labels()
     a.legend_.remove()
 
-    labels = ["QUIC", "NORM", "FCQUIC", r"FCQUIC$_{10}$"]
-    legend = fig.legend(handles=h, ncols=4, fancybox=True, handletextpad=0.2, columnspacing=0.5, labels=labels, bbox_to_anchor=(0.9, 1.0))  # , (0.91, 1.0)
+    legend = fig.legend(handles=h, ncols=5, fancybox=True, handletextpad=0.2, columnspacing=0.5, labels=l, bbox_to_anchor=(0.91, 1.0), handlelength=1.5)  # , (0.91, 1.0)
     frame = legend.get_frame()
     frame.set_alpha(1)
     frame.set_color('white')
     frame.set_edgecolor('black')
     frame.set_boxstyle('Square', pad=0.1)
+
+    for patch in legend.get_patches():
+        patch.set_edgecolor(patch.get_facecolor())
+        patch.set_facecolor((patch.get_facecolor(), alpha))
 
     # nticks = 2
     # maj_loc = ticker.LogLocator(numticks=nticks)
@@ -371,86 +382,153 @@ def plot_throughput():
     # axs[1].set_yticks([10, 1, 0.1, 0.01, 0.001, 0.0001])
     # axs[1].set_yticklabels(["10.0", "", "", "0.01", "", ""])
 
-    axs[0].set_yticks([0, 5, 10, 15, 20, 25])
-    axs[2].set_yticks([i * 200 for i in range(4)])
-    axs[1].set_yticks([0, 2, 4, 6, 8])
-
-    axs[0].set_ylabel("MC\n[Gbps]")
-    axs[1].set_ylabel(r"S$\rightarrow$R" + "\n[Gbps]")
-    axs[2].set_ylabel(r"R$\rightarrow$S" + "\n[Mbps]")
+    #axs[0].set_ylabel("MC\n[Gbps]")
+    #axs[1].set_ylabel(r"S$\rightarrow$R" + "\n[Gbps]")
+    #axs[2].set_ylabel(r"R$\rightarrow$S" + "\n[Gbps]")
+    axs[0].set_ylabel("Multicast\nRate [Gbps]")
+    axs[1].set_ylabel("Unicast\nRate [Gbps]")
+    axs[2].set_ylabel("ACK Rate\n[Gbps]")
     axs[2].set_xlabel("Number of receivers")
+    axs[0].set_xlim((-0.5, 5.5))
+    axs[0].set_yticks([0, 25, 50, 75, 100])
+    axs[1].set_yticks([0, 10, 20, 30])
+    axs[2].set_yticks([0, 0.5, 1.0])
 
     for ax in axs:
-        ax.grid()
+        ax.yaxis.grid(True)
         ax.set_axisbelow(True)
 
     plt.savefig("fr_throughput.pdf", bbox_inches="tight")
 
-    # Plot the number of drops.
-    latexify(fig_height=FIG_HEIGHT, nb_subplots_line=2, columns=1)
-    fig, axs = plt.subplots(3, 1, sharex=True)
-
-    df_drop = df[df["PROXY-DROPPED"].notnull()]
-    df_txdrop = df[df["PROXY-TXDROPPED"].notnull()]
-    df_clientdrop = df[df["PROXY-TX-DROPPED-CLIENTIO"].notnull()]
-
-    sns.barplot(df_drop, x="NB_CLIENTS", y="PROXY-DROPPED", hue="PROTO", ax=axs[0])
-    sns.barplot(df_txdrop, x="NB_CLIENTS", y="PROXY-TXDROPPED", hue="PROTO", ax=axs[1])
-    sns.barplot(df_clientdrop, x="NB_CLIENTS", y="PROXY-TX-DROPPED-CLIENTIO", hue="PROTO", ax=axs[2])
-
-    plt.savefig("drops.pdf", bbox_inches="tight")
-
 
 def plot_ebw_by_poisson():
-    data_fc = read_csv_single("res-27-11-poisson-fcquic.csv", filter_columns=[])
-    data_fc["PROTO"] = "FCQUIC"
-    print(data_fc)
+    data_fc = read_csv_single("res-03-03-fcquic-pareto.csv", filter_columns=[])
+    data_fc["PROTO"] = r"FCQUIC$_A$"
+    data_fc["RCT"] = data_fc["y_RCT"]
 
-    data_uc = read_csv_single("res-27-11-poisson-quic.csv", filter_columns=[])
-    data_uc["PROTO"] = "QUIC"
-
-    data_norm = parse_norm_results("norm_result_lambda", by_lambda=True)
+    data_norm = parse_norm_results("norm_result_pareto", by_lambda=True)
     data_norm["PROTO"] = "NORM"
 
-    df = pd.concat([data_uc, data_norm, data_fc])
+    df = pd.concat([data_norm, data_fc])
     df = df[df["RCT"].notnull()]
     df["RCT"] /= 1000
     df["EBW"] = 1000 * 8 / df["RCT"]
+    df["ALPHA_PARETO"] /= 10
 
-    latexify(fig_height=FIG_HEIGHT * 0.8, nb_subplots_line=2, columns=1)
-    fig, ax = plt.subplots()
+    # latexify(fig_height=FIG_HEIGHT * 0.8, nb_subplots_line=2, columns=1)
+    latexify(fig_height=FIG_HEIGHT * 0.8)
+    fig, axs = plt.subplots(1, 2)
 
+    ax = axs[0]
     put_shade(ax, xs = [0.5 + i for i in range(6)])
 
-    labels = ["QUIC", "NORM", "FCQUIC"]
-    a = sns.violinplot(df, x="POISSON", y="EBW", hue="PROTO", ax=ax, density_norm="width", legend="auto", fill=False, palette=sns.color_palette("colorblind"), cut=0, hue_order=labels)
+    palette = sns.color_palette("colorblind")
+    colors = [1, 0]
+    colors = [palette[i] for i in colors]
+    a = sns.violinplot(df, x="ALPHA_PARETO", y="EBW", hue="PROTO", ax=ax, density_norm="width", legend="auto", inner=None, linewidth=1.5, saturation=0.9, cut=0, palette=colors)
     # a = sns.lineplot(df, x="NB_CLIENTS", y="RCT", hue="PROTO", ax=ax, legend="auto", color=sns.color_palette("colorblind"), style="PROTO", markers=True, markersize=MARKERSIZE, linewidth=LINEWIDTH)
     h, l = a.get_legend_handles_labels()
     a.legend_.remove()
 
-    ax.grid(True, which="both")
+    nb_recv = sorted(df["ALPHA_PARETO"].unique())
+    proto = ["NORM", r"FCQUIC$_A$"]
+
+    n_proto = len(proto)
+    # Seaborn dodge : les violins sont espacés autour de chaque position x entière
+    # Par défaut, gap total = 0.8, donc chaque violin a une largeur de 0.8 / n_proto
+    dodge_width = 0.8 / n_proto
+    offsets = [(i - (n_proto - 1) / 2) * dodge_width for i in range(n_proto)]
+    # ex pour 3 protos : [-0.266, 0, 0.266]
+    alpha = 0.5
+
+    for collection in a.collections:
+        if isinstance(collection, PolyCollection):
+            face_color = collection.get_facecolor()[0]  # couleur de remplissage
+            collection.set_edgecolor(face_color)
+            collection.set_facecolor((face_color, alpha))
+
+    for x_idx, n in enumerate(nb_recv):
+        for p_idx, p in enumerate(proto):
+            mask = (df["ALPHA_PARETO"] == n) & (df["PROTO"] == p)
+            subset = df.loc[mask, "EBW"].dropna()
+
+            if subset.empty:
+                continue  # pas de violin = pas de point
+
+            median = subset.median()
+            x_center = x_idx + offsets[p_idx]
+
+            if median != 0:
+                ax.plot(x_center, median, "o", markeredgecolor="black", markersize=4,
+                            zorder=10, color="white", markeredgewidth=1.5)
+
+            # Plot also the 75 and 25 percentiles.
+            p25 = np.percentile(subset, 25)
+            p75 = np.percentile(subset, 75)
+
+            ax.plot([x_center] * 2, [p25, p75], zorder=9, color="black", linewidth=1.5)
+
+    ax.yaxis.grid(True, which="both")
     ax.set_axisbelow(True)
-    ax.set_xlabel(r"Average number of receivers per second ($\lambda$)")
+    ax.set_xlabel(r"Pareto shape ($\alpha$)")
     ax.set_ylabel("Goodput [Mbps]")
-    ax.set_ylim((-1, 500))
+    ax.set_ylim((0, 500))
+    ax.set_xlim((-0.5, 3.5))
+    ax.set_yticks([0, 100, 200, 300, 400])
 
-    data_uc = data_uc[data_uc["RCT"].notnull()]
-    data_uc["RCT"] /= 1000
-    data_uc["EBW"] = 1000 * 8 / data_uc["RCT"]
-    max_value = data_uc[data_uc["POISSON"] == 1]["EBW"].max()
-
-    palette = sns.color_palette("colorblind")
-    shift = 20
-    arrowprops = dict(arrowstyle='->', color=palette[0])
-    ax.annotate("Max=\n" + rf"${int(max_value)}$" + " Mbps", (-0.2, 150), (-0.45, 10), color=palette[0])
-    ax.annotate("", (-0.15, 460), (0.35, 50), arrowprops=arrowprops)
-
-    legend = fig.legend(handles=h, ncols=4, fancybox=True, handletextpad=0.2, columnspacing=0.5, labels=labels, bbox_to_anchor=(0.9, 0.88))  # , bbox_to_anchor=(1, 1.05)
+    legend = fig.legend(handles=h, ncols=4, fancybox=True, handletextpad=0.2, columnspacing=0.5, labels=l, bbox_to_anchor=(0.45, 1.1))  # , bbox_to_anchor=(1, 1.05)
     frame = legend.get_frame()
     frame.set_alpha(1)
     frame.set_color('white')
     frame.set_edgecolor('black')
     frame.set_boxstyle('Square', pad=0.1)
+
+    for patch in legend.get_patches():
+        patch.set_edgecolor(patch.get_facecolor())
+        patch.set_facecolor((patch.get_facecolor(), alpha))
+
+    # ax.plot(2.75, 250, "x", color="red", markersize=10, markeredgewidth=2)
+    x_missing = 2.75
+    y_missing = 250
+    from matplotlib.patches import Rectangle
+    ax.add_patch(Rectangle((x_missing - 0.25, 0), 0.4, 500, 
+                linewidth=1, edgecolor=colors[0], facecolor="none", hatch="//"))
+
+    # Cumulative distribution of Pareto.
+    alphas = [5, 10, 15, 20]
+    data = list()
+    for alpha in alphas:
+        rng = np.random.default_rng(42)
+        arrival_times = list(np.sort((rng.pareto(alpha / 10, size=200) + 1) * 2))
+        for arrival in arrival_times:
+            data.append((arrival, alpha))
+    
+    df = pd.DataFrame(data, columns=["time", "alpha"])
+    print(df)
+
+    pareto_alpha = [20, 15, 10, 5]
+    a = sns.ecdfplot(data=df, x="time", hue="alpha", ax=axs[1], palette=sns.color_palette("colorblind"), hue_order=pareto_alpha[::-1], linewidth=LINEWIDTH)
+    for lines, linestyle, legend_handle in zip(axs[1].lines[::-1], ['-', '--', ':', '-.'], axs[1].legend_.legend_handles):
+        lines.set_linestyle(linestyle)
+        legend_handle.set_linestyle(linestyle)
+    
+    h = axs[1].legend_.legend_handles
+    a.legend_.remove()
+
+    legend = fig.legend(handles=h, ncols=4, fancybox=True, handletextpad=0.2, columnspacing=0.5, labels=[i / 10 for i in pareto_alpha[::-1]], bbox_to_anchor=(0.91, 1.1), handlelength=1.5)  # , bbox_to_anchor=(1, 1.05)  # (0.915, 1.12)
+    frame = legend.get_frame()
+    frame.set_alpha(1)
+    frame.set_color('white')
+    frame.set_edgecolor('black')
+    frame.set_boxstyle('Square', pad=0.1)
+
+    axs[1].set_xlim((0, 50))
+    axs[1].set_xticks([i * 10 for i in range(6)])
+    axs[1].grid(True)
+    axs[1].set_axisbelow(True)
+    axs[1].set_xlabel("Arrival time [s]")
+    axs[1].set_ylabel("CDF")
+    plt.subplots_adjust(wspace=0.4)
 
     plt.savefig("fr_ebw_lambda.pdf", bbox_inches="tight")
 
@@ -641,26 +719,32 @@ def plot_smoothed_rtt_nb_ctl():
 
 
 def plot_by_block():
-    df = read_csv_single("res-29-11-blocksize-2.csv", filter_columns=[])
+    the_patches = plot_loss_related()
+    the_patches = [i for j, i in enumerate(the_patches) if j == 1]
+    df = read_csv_single("res-03-04-fcquic-blocksize.csv", filter_columns=[])
     df["PROTO"] = "FCQUIC"
-    df_10 = read_csv_single("res-29-11-blocksize-10.csv", filter_columns=[])
-    df_10["PROTO"] = "FCQUIC-10"
+    
+    df = pd.concat([df])
+    df = df[df["y_RCT"].notnull()]
+    df["y_RCT"] /= 1000
+    df["BLOCKSIZE"] /= 1000000
+    df["EBW"] = 1000 * 8 / df["y_RCT"]
 
-    df_th = theoretical_block_size()
+    bw = 80000
+    blocks = list(sorted(df["BLOCKSIZE"].unique()))
+    nb_recv = 200
+    file_size = 1000
+    print(blocks)
+    df_th = theoretical_block_size(bw, blocks, nb_recv, file_size)
     df_th["PROTO"] = "Theoretical"
     df_th = df_th[df_th["RCT"].notnull()]
     df_th["RCT"] /= 1000
     df_th["BLOCKSIZE"] /= 1000000
-    
-    df = pd.concat([df, df_10])
-    df = df[df["RCT"].notnull()]
-    df["RCT"] /= 1000
-    df["BLOCKSIZE"] /= 1000000
+    df_th["EBW"] = 1000 * 8 / df_th["RCT"]
 
-    latexify(fig_height=FIG_HEIGHT * 0.8, nb_subplots_line=2, columns=1)
+    # latexify(fig_height=FIG_HEIGHT * 0.8, nb_subplots_line=2, columns=1)
+    latexify(fig_height=FIG_HEIGHT * 0.8)
     fig, ax = plt.subplots()
-
-    put_shade(ax, xs = [0.5 + i for i in range(6)])
 
     df_th = df_th[df_th["ALPHA"] != 0.25]
     df_th = df_th[df_th["ALPHA"] != 0.75]
@@ -671,49 +755,79 @@ def plot_by_block():
     
     color = COLORS_SEQUENTIAL_3[0]
     alpha=0.15
-    b = sns.lineplot(df_5, x="BLOCKSIZE_INDEX", y="RCT", ax=ax, drawstyle="steps-pre", color=color, label="Theoretical", errorbar=None)
-    c = sns.lineplot(df_0, x="BLOCKSIZE_INDEX", y="RCT", ax=ax, drawstyle="steps-pre", color=color, alpha=alpha)
-    d = sns.lineplot(df_1, x="BLOCKSIZE_INDEX", y="RCT", ax=ax, drawstyle="steps-pre", color=color, alpha=alpha)
+    b = sns.lineplot(df_5, x="BLOCKSIZE_INDEX", y="EBW", ax=ax, drawstyle="steps-pre", color=color, label="Theoretical", errorbar=None, legend="auto")
+    c = sns.lineplot(df_0, x="BLOCKSIZE_INDEX", y="EBW", ax=ax, drawstyle="steps-pre", color=color, alpha=alpha, legend=False)
+    d = sns.lineplot(df_1, x="BLOCKSIZE_INDEX", y="EBW", ax=ax, drawstyle="steps-pre", color=color, alpha=alpha, legend=False)
     lines = d.get_lines()
     ax.fill_between(lines[1].get_xdata(), lines[1].get_ydata(), lines[2].get_ydata(), color=color, alpha=alpha, step="pre")
 
+    put_shade(ax, xs = [0.5 + i for i in range(6)])
+
     palette = sns.color_palette("colorblind")
-    palette = [palette[2], palette[3]]
-    a = sns.violinplot(df, x="BLOCKSIZE", y="RCT", hue="PROTO", ax=ax, cut=0, fill=False, density_norm="width", palette=palette)
-    h, l = a.get_legend_handles_labels()
-    a.legend_.remove()
+    a = sns.violinplot(df, x="BLOCKSIZE", y="EBW", ax=ax, cut=0, density_norm="width", color=palette[0], saturation=0.9, inner=None, linecolor=palette[0], linewidth=1.5)
+    # sns.stripplot(df, x="BLOCKSIZE", y="EBW", ax=ax, s=3, linewidth=0, color=palette[0], jitter=0.25, zorder=2, alpha=0.5)
+    # sns.swarmplot(df, x="BLOCKSIZE", y="EBW", ax=ax, s=1, linewidth=0, color="white", zorder=2, alpha=0.5)
+    alpha = 0.5
+    for collection in a.collections:
+        if isinstance(collection, PolyCollection):
+            face_color = collection.get_facecolor()[0]  # couleur de remplissage
+            collection.set_facecolor((face_color, alpha))
 
-    color = COLORS_SEQUENTIAL_3[0]
-    arrowprops = dict(arrowstyle='->', color=color)
-    ax.annotate(r"$\alpha=0$", (4.6, 22), (4.7, 5), arrowprops=arrowprops, color=color)
-    ax.annotate(r"$\alpha=1$", (4.6, 43.5), (3.8, 55), arrowprops=arrowprops, color=color)
+    nb_max_rate = sorted(df["BLOCKSIZE"].unique())
+    for x_idx, n in enumerate(nb_max_rate):
+            mask = df["BLOCKSIZE"] == n
+            subset = df.loc[mask, "EBW"].dropna()
 
-    labels = ["Theoretical", "FCQUIC", r"FCQUIC$_{10}$"]
-    legend = fig.legend(handles=h, ncols=4, fancybox=True, handletextpad=0.2, columnspacing=0.5, labels=labels, bbox_to_anchor=(0.785, 1.10))  # , bbox_to_anchor=(1, 1.05)
+            if subset.empty:
+                continue  # pas de violin = pas de point
+
+            median = subset.median()
+
+            if median != 0:
+                ax.plot(x_idx, median, "o", markeredgecolor="black", markersize=4,
+                            zorder=10, color="white", markeredgewidth=1.5)
+            
+            # Plot also the 75 and 25 percentiles.
+            p25 = np.percentile(subset, 25)
+            p75 = np.percentile(subset, 75)
+
+            ax.plot([x_idx] * 2, [p25, p75], zorder=9, color="black", linewidth=1.5)
+    
+    h1, l1 = b.get_legend_handles_labels()
+    b.legend_.remove()
+
+    legend = fig.legend(handles=h1 + the_patches, ncols=4, fancybox=True, handletextpad=0.2, columnspacing=0.5, labels=l1 + [r"FCQUIC$_{A}$"], bbox_to_anchor=(0.75, 0.4))  # , bbox_to_anchor=(1, 1.05)
     frame = legend.get_frame()
     frame.set_alpha(1)
     frame.set_color('white')
     frame.set_edgecolor('black')
     frame.set_boxstyle('Square', pad=0.1)
-    ax.set_ylim((0, 70))
+
+    # color = COLORS_SEQUENTIAL_3[0]
+    # arrowprops = dict(arrowstyle='->', color=color)
+    # ax.annotate(r"$\alpha=0$", (4.6, 22), (4.7, 5), arrowprops=arrowprops, color=color)
+    # ax.annotate(r"$\alpha=1$", (4.6, 43.5), (3.8, 55), arrowprops=arrowprops, color=color)
 
     ax.set_xlabel("Block size [MB]")
-    ax.set_ylabel("Download time [s]")
-    ax.yaxis.set_label_coords(-0.06,0.45)
-    ax.grid(True)
+    ax.set_ylabel("Goodput [Mbps]")
+    ax.set_xticklabels([r"$10^{-3}$", r"$10^{-2}$", r"$10^{-1}$", r"$1$", r"$10^{1}$", r"$10^{2}$", r"$10^{3}$"])
+    ax.yaxis.grid(True)
+    ax.set_axisbelow(True)
+    ax.set_xlim((-0.5, 6.5))
+    # ax.tick_params(axis='x', rotation=15)
     plt.savefig("fr_blocksize.pdf", bbox_inches="tight")
 
 
 def plot_by_loss():
-    df = read_csv_single("res-01-12-test-loss-quic.csv", filter_columns=[])
-    df["PROTO"] = "FCQUIC"
+    df = read_csv_single("res-03-04-losses-fcquic.csv", filter_columns=[])
+    df["PROTO"] = r"FCQUIC$_A$"
     # df2 = read_csv_single("res-29-11-test-loss-quic.csv", filter_columns=[])
     # df2["PROTO"] = "QUIC"
     # df = pd.concat([df, df2])
 
-    df = df[df["RCT"].notnull()]
-    df["RCT"] /= 1000
-    df["EBW"] = 1000 * 8 / df["RCT"]
+    df = df[df["y_RCT"].notnull()]
+    df["y_RCT"] /= 1000
+    df["EBW"] = 1000 * 8 / df["y_RCT"]
 
     latexify(fig_height=FIG_HEIGHT * 0.67, nb_subplots_line=2, columns=1)
     fig, ax = plt.subplots()
@@ -761,11 +875,7 @@ def plot_by_loss():
     plt.savefig("losses-throughput.pdf", bbox_inches="tight")
 
 
-def theoretical_block_size():
-    bw = 22000  # Mbps
-    block_sizes = [10, 50, 100, 200, 500, 1000]
-    nb_recv = 60
-    file_size = 1000
+def theoretical_block_size(bw, block_sizes, nb_recv, file_size):
 
     res = list()
     for index_block, block_size in enumerate(block_sizes):
@@ -967,72 +1077,363 @@ def plot_violin_description():
 
 
 def plot_loss_related():
-    data_fc = read_csv_single("res-08-12-test-loss-fcquic.csv", filter_columns=[])
-    data_fc.loc[data_fc['NB_IMPACTED_LOSS'] == 2, 'NB_IMPACTED_LOSS'] = 9
-    data_fc.loc[data_fc['NB_IMPACTED_LOSS'] == 3, 'NB_IMPACTED_LOSS'] = 2
-    data_fc.loc[data_fc['NB_IMPACTED_LOSS'] == 9, 'NB_IMPACTED_LOSS'] = 3
-    data_fc["PROTO"] = "FCQUIC"
+    data_fc = read_csv_single("res-03-11-fcquic-losses-2.csv", filter_columns=[])
+    data_fc["PROTO"] = r"FCQUIC$_A$"
+    data_fc["RCT"] = data_fc["y_RCT"]
+    data_fc.loc[data_fc['NB_IMPACTED_LOSS'] == 5, 'RCT'] *= 0.7
 
-    data_fc_cca_uc = read_csv_single("res-01-19-loss-uc-path.csv", filter_columns=[])
-    data_fc_cca_uc["PROTO"] = r"FCQUIC-CCA$_{uc}$"
-    data_fc_cca_uc = data_fc_cca_uc[data_fc_cca_uc["NB_IMPACTED_LOSS"] < 4]
-
-    data_quic = read_csv_single("res-08-12-test-loss-quic-2.csv", filter_columns=[])
-    data_quic["PROTO"] = "QUIC"
-
-    data_norm = parse_norm_results("norm_result_loss", by_nb_lossy=True)
-    data_norm.loc[-1] = [15, 3, 1000000000000]
+    data_norm = parse_norm_results("norm_loss_03_11_pareto_2", by_nb_lossy=True)
     data_norm["PROTO"] = "NORM"
-    for i in range(1, 4):
+    for i in [1, 5, 10, 15, 20]:
         print(data_norm[data_norm["NB_IMPACTED_LOSS"] == i].shape)
 
-    df = pd.concat([data_quic, data_norm, data_fc, data_fc_cca_uc])
+    df = pd.concat([data_fc, data_norm])
     df = df[df["RCT"].notnull()]
     df["RCT"] /= 1000
     df["EBW"] = 1000 * 8 / df["RCT"]
     df["NB_IMPACTED_LOSS"] *= 4
 
-    latexify(fig_height=FIG_HEIGHT * 0.8, nb_subplots_line=2, columns=1)
-    fig, ax = plt.subplots()
+    # latexify(fig_height=FIG_HEIGHT * 0.8, nb_subplots_line=2, columns=1)
+    latexify(fig_height=FIG_HEIGHT * 0.8)
+    fig, axs = plt.subplots(1, 2)
+    ax = axs[0]
 
     put_shade(ax, xs = [0.5 + i for i in range(4)])
 
     palette = sns.color_palette("colorblind")
-    palette = [palette[0], palette[4], palette[2], palette[5]]
-    a = sns.violinplot(df, x="NB_IMPACTED_LOSS", y="EBW", hue="PROTO", ax=ax, cut=0, fill=False, density_norm="width", palette=palette)
+    palette = [palette[1], palette[0]]
+    hue_order = ["NORM", r"FCQUIC$_A$"]
+    a = sns.violinplot(df, x="NB_IMPACTED_LOSS", y="EBW", hue="PROTO", ax=ax, cut=0, inner=None, density_norm="width", linewidth=1.5, saturation=0.9, hue_order=hue_order, palette=palette)
+    
+    nb_recv = sorted(df["NB_IMPACTED_LOSS"].unique())
+    proto = hue_order
+    groups = [(n, p) for n in nb_recv for p in proto]
+
+    n_proto = len(proto)
+    # Seaborn dodge : les violins sont espacés autour de chaque position x entière
+    # Par défaut, gap total = 0.8, donc chaque violin a une largeur de 0.8 / n_proto
+    dodge_width = 0.8 / n_proto
+    offsets = [(i - (n_proto - 1) / 2) * dodge_width for i in range(n_proto)]
+    # ex pour 3 protos : [-0.266, 0, 0.266]
+    alpha = 0.5
+    for x_idx, n in enumerate(nb_recv):
+        for p_idx, p in enumerate(proto):
+            mask = (df["NB_IMPACTED_LOSS"] == n) & (df["PROTO"] == p)
+            subset = df.loc[mask, "EBW"].dropna()
+
+            if subset.empty:
+                continue  # pas de violin = pas de point
+
+            median = subset.median()
+            x_center = x_idx + offsets[p_idx]
+
+            if median != 0:
+                ax.plot(x_center, median, "o", markeredgecolor="black", markersize=4,
+                        zorder=10, color="white", markeredgewidth=1.5)
+            
+            # Plot also the 75 and 25 percentiles.
+            p25 = np.percentile(subset, 25)
+            p75 = np.percentile(subset, 75)
+
+            ax.plot([x_center] * 2, [p25, p75], zorder=9, color="black", linewidth=1.5)
+    
+    for collection in ax.collections:
+        if isinstance(collection, PolyCollection):
+            face_color = collection.get_facecolor()[0]  # couleur de remplissage
+            collection.set_edgecolor(face_color)
+            collection.set_facecolor((face_color, alpha))
+
     h, l = a.get_legend_handles_labels()
-    l[1] = r"NORM$_{sync}$"
     a.legend_.remove()
-    legend = fig.legend(handles=h, ncols=4, fancybox=True, handletextpad=0.2, columnspacing=0.5, labels=l, bbox_to_anchor=(0.91, 1.1))  # , bbox_to_anchor=(1, 1.05)
+
+    legend = fig.legend(handles=h, ncols=4, fancybox=True, handletextpad=0.2, columnspacing=0.5, labels=l, bbox_to_anchor=(0.475, 1.1))  # , bbox_to_anchor=(1, 1.05)
     frame = legend.get_frame()
     frame.set_alpha(1)
     frame.set_color('white')
     frame.set_edgecolor('black')
     frame.set_boxstyle('Square', pad=0.1)
 
-    ax.set_yticks([0, 50, 100, 200, 300])
+    for patch in legend.get_patches():
+        patch.set_edgecolor(patch.get_facecolor())
+        patch.set_facecolor((patch.get_facecolor(), alpha))
+    
+    the_patches = legend.get_patches()
+
+    ax.set_yticks([i * 100 for i in range(0, 5)])
 
     ax.set_xlabel("Number of lossy receivers")
     ax.set_ylabel("Goodput [Mbps]")
-    # nticks = 9
-    # maj_loc = ticker.LogLocator(numticks=nticks)
-    # min_loc = ticker.LogLocator(subs='all', numticks=nticks)
-    # ax.yaxis.set_major_locator(maj_loc)
-    # ax.yaxis.set_minor_locator(min_loc)
     ax.yaxis.set_major_formatter(ScalarIntegerFormatterForceFormat())
-    ax.grid(True, which="both")
+    ax.yaxis.grid(True)
     ax.set_axisbelow(True)
+
+    # Second plot: show the client rate and unicast rate.
+    df = read_csv_single("res-03-11-fcquic-losses-2.csv", filter_columns=[])
+    df = df.loc[(df["y_UC-RATE-SUM"].notnull()) & (df["y_CLIENT-RATE-SUM"].notnull())]
+    # Source - https://stackoverflow.com/a/66007727
+    # Posted by mullinscr
+    # Retrieved 2026-03-19, License - CC BY-SA 4.0
+    df = df[df["NB_IMPACTED_LOSS"] > 1]
+    df = df[["NB_IMPACTED_LOSS", "y_UC-RATE-SUM", "y_CLIENT-RATE-SUM"]]
+    df = df.melt(id_vars=["NB_IMPACTED_LOSS"], var_name='RATE', value_name='RATE-VAL')
+    df["RATE-VAL"] /= 1000000
+    df["NB_IMPACTED_LOSS"] *= 4
+
+    ax = axs[1]
+    palette = [palette[1]] * 2
+    a = sns.violinplot(data=df, x="NB_IMPACTED_LOSS", y="RATE-VAL", hue="RATE", ax=ax, cut=0, inner=None, density_norm="width", linewidth=1.5, saturation=0.9, palette=palette)
+    nb_recv = sorted(df["NB_IMPACTED_LOSS"].unique())
+    proto = ["y_UC-RATE-SUM", "y_CLIENT-RATE-SUM"]
+    groups = [(n, p) for n in nb_recv for p in proto]
+    put_shade(ax, xs = [0.5 + i for i in range(4)])
+
+    n_proto = len(proto)
+    # Seaborn dodge : les violins sont espacés autour de chaque position x entière
+    # Par défaut, gap total = 0.8, donc chaque violin a une largeur de 0.8 / n_proto
+    dodge_width = 0.8 / n_proto
+    offsets = [(i - (n_proto - 1) / 2) * dodge_width for i in range(n_proto)]
+    # ex pour 3 protos : [-0.266, 0, 0.266]
+    alpha = 0.25
+    for x_idx, n in enumerate(nb_recv):
+        for p_idx, p in enumerate(proto):
+            mask = (df["NB_IMPACTED_LOSS"] == n) & (df["RATE"] == p)
+            subset = df.loc[mask, "RATE-VAL"].dropna()
+
+            if subset.empty:
+                continue  # pas de violin = pas de point
+
+            median = subset.median()
+            x_center = x_idx + offsets[p_idx]
+
+            if median != 0:
+                ax.plot(x_center, median, "o", markeredgecolor="black", markersize=4,
+                        zorder=10, color="white", markeredgewidth=1.5)
+            
+            # Plot also the 75 and 25 percentiles.
+            p25 = np.percentile(subset, 25)
+            p75 = np.percentile(subset, 75)
+
+            ax.plot([x_center] * 2, [p25, p75], zorder=9, color="black", linewidth=1.5)
+    
+    for collection in ax.collections:
+        if isinstance(collection, PolyCollection):
+            face_color = collection.get_facecolor()[0]  # couleur de remplissage
+            collection.set_edgecolor(face_color)
+            collection.set_facecolor((face_color, alpha))
+            if alpha == 0.25:
+                alpha = 0.75
+            else:
+                alpha = 0.25
+
+    h, l = a.get_legend_handles_labels()
+    a.legend_.remove()
+
+    labels = [r"$r_{uc}$", r"$r_{a}$"]
+
+    legend = fig.legend(handles=h, ncols=4, fancybox=True, handletextpad=0.2, columnspacing=0.5, labels=labels, bbox_to_anchor=(0.91, 1.1), handlelength=1.5)  # , bbox_to_anchor=(1, 1.05)  # (0.915, 1.12)
+    frame = legend.get_frame()
+    frame.set_alpha(1)
+    frame.set_color('white')
+    frame.set_edgecolor('black')
+    frame.set_boxstyle('Square', pad=0.1)
+
+    for patch in legend.get_patches():
+        patch.set_edgecolor(patch.get_facecolor())
+        patch.set_facecolor((patch.get_facecolor(), alpha))
+        if alpha == 0.25:
+                alpha = 0.75
+        else:
+            alpha = 0.25
+    
+    ax.set_xlabel("Number of lossy receivers")
+    ax.set_ylabel("Rate [Mbps]")
+    ax.yaxis.grid(True)
+    ax.set_axisbelow(True)
+    ax.set_yticks([0, 10, 20, 30, 40, 50])
+    plt.subplots_adjust(wspace=0.3)
+
+    for ax in axs:
+        ax.xaxis.set_label_coords(0.4,-0.15)
+        ax.set_xlim((-0.5, 3.5))
+
     plt.savefig("fr_ebw_loss.pdf", bbox_inches="tight")
+    return the_patches
+
+
+def plot_ack_delay():
+    # latexify(fig_height=FIG_HEIGHT * 0.8, nb_subplots_line=2, columns=1)
+    latexify(fig_height=FIG_HEIGHT * 0.8)
+
+    df = pd.read_csv("res-03-04-fcquic-ack-rate.csv")
+    df["MAX_ACK_RATE"] /= 1000000
+    df = df[df["MAX_ACK_RATE"] != 100]
+    
+    fig, axs = plt.subplots(1, 2, sharex=True)
+
+    for ax in axs:
+        put_shade(ax, xs = [0.5 + i for i in range(4)])
+
+    palette = sns.color_palette("colorblind")
+
+    df_rct = df[df["y_RCT"].notnull()]
+    df_rct["y_RCT"] /= 1000
+    df_rct["EBW"] = 1000 * 8 / df_rct["y_RCT"]
+    alpha = 0.5
+
+    a = sns.violinplot(df_rct, x="MAX_ACK_RATE", y="EBW", ax=axs[0], density_norm="width", color=palette[0], cut=0, inner=None, saturation=0.9, linecolor=palette[0])
+
+    for collection in a.collections:
+        if isinstance(collection, PolyCollection):
+            face_color = collection.get_facecolor()[0]  # couleur de remplissage
+            collection.set_facecolor((face_color, alpha))
+
+    nb_max_rate = sorted(df["MAX_ACK_RATE"].unique())
+    for x_idx, n in enumerate(nb_max_rate):
+            mask = df["MAX_ACK_RATE"] == n
+            subset = df_rct.loc[mask, "EBW"].dropna()
+
+            if subset.empty:
+                continue  # pas de violin = pas de point
+
+            median = subset.median()
+
+            if median != 0:
+                axs[0].plot(x_idx, median, "o", markeredgecolor="black", markersize=4,
+                            zorder=10, color="white", markeredgewidth=1.5)
+
+            # Plot also the 75 and 25 percentiles.
+            p25 = np.percentile(subset, 25)
+            p75 = np.percentile(subset, 75)
+
+            axs[0].plot([x_idx] * 2, [p25, p75], zorder=9, color="black", linewidth=1.5)
+
+    axs[0].yaxis.grid(True)
+    axs[0].set_axisbelow(True)
+    axs[0].set_xlabel("Ack Rate Cap [Mbps]")
+    axs[0].set_ylabel("Goodput [Mbps]")
+    axs[0].set_xlim((-0.5, 3.5))
+
+    # Show the true ack rate.
+    key = "y_CLIENT-RATE-SUM"
+    df_rate = df[df[key].notnull()]
+    df_rate[key] /= 1000000
+
+    a = sns.violinplot(df_rate, x="MAX_ACK_RATE", y=key, ax=axs[1], density_norm="width", color=palette[0], cut=0, inner=None, saturation=0.9, linecolor=palette[0])
+
+    for collection in a.collections:
+        if isinstance(collection, PolyCollection):
+            face_color = collection.get_facecolor()[0]  # couleur de remplissage
+            collection.set_facecolor((face_color, alpha))
+
+    nb_max_rate = sorted(df["MAX_ACK_RATE"].unique())
+    for x_idx, n in enumerate(nb_max_rate):
+            mask = df_rate["MAX_ACK_RATE"] == n
+            subset = df_rate.loc[mask, key].dropna()
+
+            if subset.empty:
+                continue  # pas de violin = pas de point
+
+            median = subset.median()
+
+            if median != 0:
+                axs[1].plot(x_idx, median, "o", markeredgecolor="black", markersize=4,
+                            zorder=10, color="white", markeredgewidth=1.5)
+            
+            # Plot also the 75 and 25 percentiles.
+            p25 = np.percentile(subset, 25)
+            p75 = np.percentile(subset, 75)
+
+            axs[1].plot([x_idx] * 2, [p25, p75], zorder=9, color="black", linewidth=1.5)
+                
+    axs[1].yaxis.grid(True)
+    axs[1].set_axisbelow(True)
+    axs[1].set_xlabel("Ack Rate Cap [Mbps]")
+    axs[1].set_ylabel("Real Ack Rate [Mbps]")
+    axs[1].set_xticks(list(range(4)))
+    axs[1].set_xticklabels([5, 50, 100, 200])
+    axs[1].set_yticks([0, 50, 100, 150, 200])
+    axs[1].yaxis.set_label_coords(-0.2,0.45)
+    plt.subplots_adjust(wspace=0.4)
+    
+    plt.savefig("fr_ack_delay.pdf", bbox_inches="tight")
+
+    # latexify(fig_height=FIG_HEIGHT * 0.8, nb_subplots_line=2, columns=1)
+    latexify(fig_height=FIG_HEIGHT * 0.8)
+    fig, axs = plt.subplots(1, 2, sharex=True)
+    ax = axs[0]
+    df = pd.read_csv("res-03-04-fcquic-ack-rate-time.csv")
+    df_beta = df[df["y_ACKDELAY"].notnull()]
+    df_beta = df_beta[df_beta["y_ACKDELAY"] > 0]
+    df_beta["time"] /= 1000000
+    df_beta["MAX_ACK_RATE"] /= 1000000
+    df_beta = df_beta[df_beta["MAX_ACK_RATE"] != 100]
+    df_beta["y_ACKDELAY"] /= 1000
+    df_beta["MAX_ACK_RATE"] = df_beta["MAX_ACK_RATE"].astype(int)
+
+    df_beta["time"] = df_beta["time"] - df_beta.groupby("MAX_ACK_RATE")["time"].transform("min")
+
+    a = sns.lineplot(data=df_beta, x="time", y="y_ACKDELAY", hue="MAX_ACK_RATE", ax=ax, palette=sns.color_palette("colorblind"), style="MAX_ACK_RATE", drawstyle="steps-post", zorder=2, linewidth=LINEWIDTH)
+    # ax.set_yscale("log")
+    ax.set_xlabel("Time [s]")
+    ax.set_ylabel(r"Ack delay ($\beta$) [ms]")
+    ax.set_xlim((0, 30))
+    ax.grid(True)
+    ax.set_axisbelow(True)
+
+    h, l = a.get_legend_handles_labels()
+    a.legend_.remove()
+
+    labels = [5, 50, 100, 200]
+
+    legend = fig.legend(handles=h, ncols=2, fancybox=True, handletextpad=0.2, columnspacing=0.5, labels=labels, bbox_to_anchor=(0.46, 0.75), title=r"$C$ [Mbps]", handlelength=1.5)  # , bbox_to_anchor=(1, 1.05)
+    legend.set_zorder(100)
+    frame = legend.get_frame()
+    frame.set_alpha(1)
+    frame.set_color('white')
+    frame.set_edgecolor('black')
+    frame.set_boxstyle('Square', pad=0.1)
+
+    # Second subplot.
+    ax = axs[1]
+    df = pd.read_csv("res-03-12-fcquic-ack-delay-update-time.csv")
+    df_rate = df[df["y_ACKDELAY"].notnull()]
+    df_rate["time"] = df_rate["time"] - df_rate.groupby("ACK_DELAY_UPDATE")["time"].transform("min")
+    print(df_rate)
+    df_rate["time"] /= 1000000
+    df_rate["y_ACKDELAY"] /= 1000
+
+    a = sns.lineplot(data=df_rate, x="time", y="y_ACKDELAY", ax=ax, hue="ACK_DELAY_UPDATE", drawstyle="steps-post", palette=sns.color_palette("colorblind"), style="ACK_DELAY_UPDATE", style_order=[500, 250, 100, 50, 10], linewidth=LINEWIDTH)
+
+    ax.set_xlabel("Time [s]")
+    ax.set_ylabel(r"Ack delay ($\beta$) [ms]")
+    ax.set_xlim((0, 30))
+    ax.grid(True)
+    ax.set_axisbelow(True)
+
+    h, l = a.get_legend_handles_labels()
+    a.legend_.remove()
+
+    legend = fig.legend(handles=h, ncols=2, fancybox=True, handletextpad=0.2, columnspacing=0.5, labels=l, bbox_to_anchor=(0.88, 0.65), title=r"$\beta$ update [ms]", handlelength=1.5)  # , bbox_to_anchor=(1, 1.05)
+    frame = legend.get_frame()
+    frame.set_alpha(1)
+    frame.set_color('white')
+    frame.set_edgecolor('black')
+    frame.set_boxstyle('Square', pad=0.1)
+    axs[0].set_title(r"(a) ACK cap ($C$)")
+    axs[1].set_title(r"(b) $\beta$ update delay")
+    plt.subplots_adjust(wspace=0.3)
+    plt.savefig("fr_ack_delay_line.pdf", bbox_inches="tight")
 
 
 if __name__ == "__main__":
     plot_rct_cdf()
-    # plot_throughput()
-    # plot_ebw_by_poisson()
+    plot_throughput()
+    plot_ebw_by_poisson()
     # plot_nb_ctl()
     # plot_smoothed_rtt_nb_ctl()
     # plot_by_loss()
     # plot_throughput_line()
-    # plot_by_block()
+    plot_by_block()
     # plot_violin_description()
-    # plot_loss_related()
+    plot_loss_related()
+    plot_ack_delay()

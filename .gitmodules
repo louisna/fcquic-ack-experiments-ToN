@@ -5,3 +5,7 @@
 	path = deployment/multicast-quic
 	url = https://forge.uclouvain.be/inl/multicast-quic/multicast-quic.git
 	branch = mp-ietf122
+[submodule "flexicast-quic"]
+	path = flexicast-quic
+	url = git@github.com:IPNetworkingLab/flexicast-quic.git
+	branch = per-uc-path-cca

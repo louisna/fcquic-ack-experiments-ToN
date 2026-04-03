@@ -3,7 +3,7 @@ timeout=60000
 var_names+={UC-RATE-SUM:Unicast Rate,MC-RATE-SUM:Multicast Rate}
 accept_zero={PROXY-DROPPED,PROXY-TXDROPPED,MC-RATE_SUM}
 result_add={UCBYTES,MCBYTES,BYTES,CLIENTGP,ERROR}
-result_append={DLTIME,RCT,OVERHEAD}
+result_append={DLTIME,RCT,OVERHEAD,LOSSRATE,JITTER,CWND}
 
 %variables
 MULTICAST=1
@@ -27,17 +27,23 @@ NORM_PATH=/users/louisna/norm/build
 FBDELAY=100
 PROTO=FCQUIC
 NB_CONTROLLERS=1
-POISSON=4
+ALPHA_PARETO=14
 BLOCKSIZE=200000000
 LOSS=0
 NB_IMPACTED_LOSS=0
+MAX_ACK_RATE=100000000
+FAILURE_LAG=50000
+FAILURE_DURATION=0
+ADD_DELAY=0
+ACK_DELAY_UPDATE=100
+CLOUDLAB_PATH=/proj/improvprot-PG0/louisna
 
 {
     proto:TIMER={0,0,10}
     proto:MULTICAST={1,1,1}
     proto:PROTO={NORM,FCQUIC,FCQUIC}
     proto:NB_CLIENTS={20,20,20}
-    proto:POISSON={0,0,0}
+    proto:ALPHA_PARETO={0,0,0}
     norm_vs_fcquic:TIMER={0,5,0}
     norm_vs_fcquic:PROTO={FCQUIC,FCQUIC,NORM}
     fcquic:PROTO=FCQUIC
@@ -55,21 +61,25 @@ NB_IMPACTED_LOSS=0
     norm_sync:TIMER=0
     norm_sync:MULTICAST=1
     norm_sync:PROTO=NORM
-    norm_sync:POISSON=0
+    norm_sync:ALPHA_PARETO=0
     fcquic_sync:TIMER=0
     fcquic_sync:MULTICAST=1
     fcquic_sync:PROTO=FCQUIC
-    fcquic_sync:POISSON=0
-    poisson:POISSON={16}
+    fcquic_sync:ALPHA_PARETO=0
+    poisson:ALPHA_PARETO={16}
     poisson:NB_CLIENTS=15
-    losses:LOSS={1}
-    losses:NB_IMPACTED_LOSS={2}
+    losses:LOSS={0,1,1,1}
+    losses:NB_IMPACTED_LOSS={0,1,2,3}
+    losses2:LOSS={1}
+    losses2:NB_IMPACTED_LOSS={2}
     custom:PROTO={FCQUIC,NORM}
     custom:NB_CLIENTS={1,20}
+    cpu:NB_CLIENTS={10,20,30,40,50,10,20,30,40,50}
+    cpu:TIMER={adaptive,adaptive,adaptive,adaptive,adaptive,0,0,0,0,0}
 }
 
 //%import@client cpuload waitfor=NS_READY
-//%import@server cpuload waitfor=NS_READY
+%import@server cpuload waitfor=NS_READY
 //%import@client dev_rate waitfor=NS_READY
 //%import@server dev_rate waitfor=NS_READY RATE_THRESH=1000000 SIDE=tx
 
@@ -79,8 +89,10 @@ pkill fc-
 %init@client
 cd ~/multicast-quic
  ~/.cargo/bin/cargo build --manifest-path ~/multicast-quic/apps/Cargo.toml --bin fc-recv --release &> /dev/null
-RUSTFLAGS="--cfg tokio_unstable" ~/.cargo/bin/cargo build --features qlog,tokio-tracing --bin fc-recv-file-transfer --release &> /dev/null
-RUSTFLAGS="--cfg tokio_unstable" ~/.cargo/bin/cargo build --features qlog,tokio-tracing --bin fc-flow-file-transfer --release &> /dev/null
+#RUSTFLAGS="--cfg tokio_unstable" ~/.cargo/bin/cargo build --features qlog,tokio-tracing --bin fc-recv-file-transfer --release &> /dev/null
+#RUSTFLAGS="--cfg tokio_unstable" ~/.cargo/bin/cargo build --features qlog,tokio-tracing --bin fc-flow-file-transfer --release &> /dev/null
+~/.cargo/bin/cargo build --features qlog --bin fc-recv-file-transfer --release &> /dev/null
+~/.cargo/bin/cargo build --features qlog --bin fc-flow-file-transfer --release &> /dev/null
 
 %file@client exec_client.sh
 cd /dev/shm
@@ -88,8 +100,9 @@ ID=$1
 MAX=$2
 NPF_NODE_ID=$3
 echo "ID=$ID and NPF_NODE_ID=$NPF_NODE_ID"
+IPOFCLIENT=${NS_PREFIX}\$(( 10 + $NPF_NODE_ID )).\$(( 4 + $ID ))
 
-if [ $POISSON -ne 0 ] ; then
+if [ $ALPHA_PARETO -ne 0 ] ; then
     LINE_NUMBER=\$(( $1 + $3 * $2 ))
     echo "NUMBER OF LINE $LINE_NUMBER"
     SLEEP_TIME=$( sed -n ${LINE_NUMBER}p /users/louisna/poisson-time.txt )
@@ -103,17 +116,24 @@ if [ $PURE_UDP -ne 0 ] ; then
     ~/.cargo/bin/cargo run --release --bin listen_uc --manifest-path ~/flexicast-experiments/dummy/Cargo.toml -- 0.0.0.0:4433 &> client_${ID}.log
 else
     if [ $MULTICAST -ne 0 ] ; then
-        if [ "$PROTO" = "NORM" ] ; then
-            # Remove old repository.
-            rm -rf /tmp/node$ID &> /dev/null
+        case $PROTO in
+            NORM)
+                # Remove old repository.
+                rm -rf /tmp/node$ID &> /dev/null
 
-            nice -3 $NORM_PATH/normapp rxcachedir /dev/shm/node${ID} debug 3 addr 10.10.2.0/4433 unicastNacks ackshot &> recv_${NB_CLIENTS}_${ID}_${POISSON}_${LOSS}_${NB_IMPACTED_LOSS}.log
+                nice -3 $NORM_PATH/normapp rxcachedir /dev/shm/node${ID} debug 3 addr 10.10.2.0/4433 unicastNacks ackshot &> recv_${NB_CLIENTS}_${ID}_${ALPHA_PARETO}_${LOSS}_${NB_IMPACTED_LOSS}.log
 
-            echo "EVENT finished-client"
-
-        else
-            RUST_LOG=err ~/multicast-quic/target/release/fc-recv-file-transfer https://10.10.2.3:5678/data.data -l 10.10.2.0 --flexicast --proxy --flow-control $FLOWCONTROL --transfer-kind http3,/dev/shm/data-${ID}.data,. &
-        fi
+                echo "EVENT finished-client"
+                ;;
+            FCQUIC)
+                RUST_LOG=err ~/multicast-quic/target/release/fc-recv-file-transfer https://10.10.2.3:5678/data.data -l $IPOFCLIENT --flexicast --proxy --flow-control $FLOWCONTROL --transfer-kind http3,/dev/shm/data-${ID}.data,. & # &> /dev/shm/client-${ID}.log 2>&1 &
+                ;;
+            FLUTE)
+                rm -rf /dev/shm/node${ID} &> /dev/null
+                mkdir /dev/shm/node${ID} &> /dev/null
+                ~/flute/examples/target/release/flute-receiver /dev/shm/node${ID} ${IPOFCLIENT}:4433 $IPOFCLIENT
+                ;;
+        esac
     else
         case $PROTO in
             QUIC)
@@ -150,6 +170,7 @@ wait
 echo "Clients finished!"
 #wait -n
 #sleep 2
+sleep 10
 
 %file@proxy FLEX jinja
 
@@ -232,18 +253,18 @@ export RTE_TARGET=x86_64-native-linux-gcc
 if [ $LOSS -eq 0 ] ; then
     LOSS_MSG=""
 else
-    LOSS_MSG="loss=${LOSS} nb_impacted=${NB_IMPACTED_LOSS}"
+    LOSS_MSG="loss=${LOSS} nb_impacted=${NB_IMPACTED_LOSS} failure_lag=${FAILURE_LAG} failure_duration=${FAILURE_DURATION}"
 fi
 /proj/improvprot-PG0/louisna/fastclick/bin/click --dpdk -l 0-20 -- C print=false multicast=$FW_MULTICAST $LOSS_MSG
 
-%script@server delay=2 waitfor=NS_READY sudo=true
+%script@server delay=2 waitfor=NS_READY sudo=true autokill=false
 sudo sysctl -w net.core.rmem_max=26214400
 sudo sysctl -w net.core.rmem_default=26214400
 
 pkill fc-
 
 cd ~
-python3 blockize.py $BYTES $BLOCKSIZE --output /users/louisna/multicast-quic/manifest.json
+python3 $CLOUDLAB_PATH/blockize.py $BYTES $BLOCKSIZE --output /users/louisna/multicast-quic/manifest.json
 
 echo "Server!"
 sudo ifconfig enp65s0f0 10.10.2.2 netmask 255.255.255.0
@@ -262,10 +283,11 @@ if [ $MULTICAST -ne 0 ] ; then
     #sudo tc class add dev enp65s0f0 parent 1: classid 1:12 htb rate 2000mbit
     #sudo tc filter add dev enp65s0f0 protocol ip parent 1: prio 1 u32 match ip dst 10.10.2.1/32 flowid 1:12
     #sudo tc qdisc add dev enp65s0f0 parent 1:12 fq_codel
-    tc qdisc add dev enp65s0f0 root tbf rate 10000mbit burst 100mbit latency 1ms
+    # tc qdisc add dev enp65s0f0 root tbf rate 1000mbit burst 500mbit latency 1ms
     echo "Coucou"
 else
-    tc qdisc add dev enp65s0f0 root tbf rate 10000mbit burst 100mbit latency 1ms
+    # tc qdisc add dev enp65s0f0 root tbf rate 10000mbit burst 500mbit latency 1ms
+    echo "Coucou2"
 fi
 
 sudo ip addr add 10.10.2.3/24 dev enp65s0f0
@@ -294,29 +316,37 @@ else
     # Run multiple parallel instances if unicast is used.
     
     if [ $MULTICAST -ne 0 ] ; then
-        if [ "$PROTO" = "NORM" ] ; then
-            sleep 1  # To let clients connect.
+        case $PROTO in
+            NORM)
+                sleep 1  # To let clients connect.
 
-            if [ $POISSON -eq 0 ] ; then
-                echo "Server sleeps to let receivers join it"
-                sleep 5
-                REPEATCOUNT=1
-            else
-                REPEATCOUNT=20
-            fi
+                if [ $ALPHA_PARETO -eq 0 ] ; then
+                    echo "Server sleeps to let receivers join it"
+                    sleep 5
+                    REPEATCOUNT=1
+                else
+                    REPEATCOUNT=20
+                fi
 
-            echo "START NORM SERVER"
-            $NORM_PATH/normapp debug 0 addr 10.10.2.1/4433 sendfile data.data cc on txcachebounds 1:1:100 txrobustfactor $NORM_ROBUST_FACTOR repeatcount $REPEATCOUNT &  # oneshot 
-            # Once the source stops, we know we can stop the receivers as well.
-        else
-            if [ $POISSON -eq 0 ] ; then
-                WAIT_MSG="--wait $(( $NB_CLIENTS * ${client:node} ))"
-            else
-                WAIT_MSG="--wait 1"
-            fi
-            # Wait was: > /dev/shm/server.log 2>&1 &
-            QLOGDIR="/dev/shm" RUST_LOG=$RUSTLOG $PATH/target/release/fc-flow-file-transfer --src 10.10.2.3:5678  --fc-timer $TIMER --cert-path $PATH/apps/src/bin/ --mc-addr 10.10.2.1:4433 --flexicast $WAIT_MSG $(( "--probe-path" if $PROBE_PATH else "" )) $(( "--sendmmsg 10 " if $SENDMMSG else "" )) --fc-cwnd $CCA --transfer-kind http3,./data.data,/users/louisna/multicast-quic/manifest.json --initial-fc-flow $FLOWCONTROL --ctl-ack-delay 0 --fall-back-delay $FBDELAY --unicast --mc-src-addr 10.10.2.3:4443 --nb-controllers $NB_CONTROLLERS &  # > /dev/shm/server.log 2>&1 &
-        fi
+                echo "START NORM SERVER"
+                $NORM_PATH/normapp debug 2 addr 10.10.2.1/4433 sendfile data.data cc on txcachebounds 1:2:1000000000 txrobustfactor $NORM_ROBUST_FACTOR repeatcount $REPEATCOUNT &  # oneshot 
+                # Once the source stops, we know we can stop the receivers as well.
+                ;;
+            FCQUIC)
+                if [ $ALPHA_PARETO -eq 0 ] ; then
+                    WAIT_MSG="--wait $(( $NB_CLIENTS * ${client:node} ))"
+                else
+                    WAIT_MSG="--wait 1"
+                fi
+                # Wait was: > /dev/shm/server.log 2>&1 &
+                QLOGDIR="/dev/shm" RUST_LOG=$RUSTLOG $PATH/target/release/fc-flow-file-transfer --src 10.10.2.3:5678  --fc-timer $TIMER --cert-path $PATH/apps/src/bin/ --mc-addr 10.10.2.1:4433 --flexicast $WAIT_MSG $(( "--probe-path" if $PROBE_PATH else "" )) $(( "--sendmmsg 10 " if $SENDMMSG else "" )) --fc-cwnd $CCA --transfer-kind http3,./data.data,/users/louisna/multicast-quic/manifest.json --initial-fc-flow $FLOWCONTROL --ctl-ack-delay 0 --fall-back-delay $FBDELAY --unicast --mc-src-addr 10.10.2.3:4443 --nb-controllers $NB_CONTROLLERS --max-ack-rate $MAX_ACK_RATE & # > /dev/shm/server.log 2>&1 &
+                ;;
+            FLUTE)
+                ~/flute/examples/target/release/flute-sender 10.10.2.1:4433 data.data &
+                ;;
+            *)
+                echo "Unknwon proto $PROTO"
+        esac
     else
         case $PROTO in
             QUIC)
@@ -354,11 +384,23 @@ mv /dev/shm/server-fc-flow-1.sqlog /dev/shm/fc-flow-${NB_CLIENTS}-${NB_CONTROLLE
 echo "Start the killer section"
 sudo pkill fc-recv
 sudo pkill norm
+sleep 10
 
 %script@server waitfor=SERVER_END autokill=false delay=5
 cd ~/multicast-quic/
-sudo mkdir ctl-${NB_CONTROLLERS}-${TIMER}-${NB_CLIENTS}
-sudo mv tokio_*.log ctl-${NB_CONTROLLERS}-${TIMER}-${NB_CLIENTS}/
+sudo mkdir ctl-${NB_CONTROLLERS}-${TIMER}-${NB_CLIENTS}-${MAX_ACK_RATE}
+sudo mv tokio_*.log ctl-${NB_CONTROLLERS}-${TIMER}-${NB_CLIENTS}-${MAX_ACK_RATE}/
+
+#%script@client waitfor=SERVER_END delay=3 sudo=true
+#cd /dev/shm/
+#rm *.data
+#for i in $(seq $NB_CLIENTS) ; do
+#    IPOFCLIENT=${NS_PREFIX}\$(( 10 + $NPF_NODE_ID )).\$(( 4 + $i ))
+#    sed '$ d' client-Client-${IPOFCLIENT}.sqlog > client-${IPOFCLIENT}.sqlog
+#    ~/.cargo/bin/blazingqlog client-${IPOFCLIENT}.sqlog --pattern data/header/packet_number --filter name/transport:packet_received -c qlog-${IPOFCLIENT}.csv
+#    python3 $CLOUDLAB_PATH/analyze.py qlog-${IPOFCLIENT}.csv &
+#    sleep 0.10
+#done
 
 
 //##################
@@ -367,7 +409,7 @@ sudo sysctl -w net.core.rmem_max=26214400
 sudo sysctl -w net.core.rmem_default=26214400
 
 cd /users/louisna/
-python3 /users/louisna/poisson.py $POISSON
+python3 $CLOUDLAB_PATH/pareto.py --alpha $ALPHA_PARETO -n $(( $NB_CLIENTS * ${client:node} ))
 
 
 echo "Initializing client namespaces..."

@@ -87,3 +87,18 @@ def compute_cdf(values, nb_bins: int = 200, add_zero: bool = False):
         cdf = np.insert(cdf, 0, 0)
         return bin_edges, cdf
     return bin_edges[1:], cdf
+
+
+def put_shade(ax, xs, color=True):
+    for i in range(len(xs) - 1):
+        if color:
+            ax.axvspan(xs[i], xs[i + 1], facecolor="gray", alpha=0.15)
+        color = not color
+
+
+def legend_title_left(leg):
+    c = leg.get_children()[0]
+    title = c.get_children()[0]
+    hpack = c.get_children()[1]
+    c._children = [hpack]
+    hpack._children = [title] + hpack.get_children()
